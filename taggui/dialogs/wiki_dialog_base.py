@@ -531,6 +531,27 @@ class BaseWikiDialog(QDialog):
             self.search_line_edit.selectAll()
             self._select_all_on_next_silent_set = True
 
+    def show_tag(self, tag: str):
+        """Bring the already-open wiki to the front, looking up ``tag`` when
+        one is given (and it isn't the page already shown)."""
+        if tag.strip() and self.normalize_tag(tag) != self.current_tag():
+            self.load_tag(tag, add_to_history=True)
+            self._select_all_on_next_silent_set = True
+        if self.isMinimized():
+            self.showNormal()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self.search_line_edit.setFocus()
+        if tag.strip():
+            self.search_line_edit.selectAll()
+
+    def set_current_image_button_visible(self, visible: bool):
+        """Show "Add to Current Image" only while the main window is in the
+        grouped (grid) view."""
+        self.add_to_current_image_button.setVisible(
+            visible and self.add_to_current_image_callback is not None)
+
     def _apply_loading_bar_theme(self):
         """Colour the loading bar from the active palette (theme-aware)."""
         palette = self.palette()
@@ -751,8 +772,8 @@ class BaseWikiDialog(QDialog):
         # reach the Images pane. When every currently selected image already
         # has the tag, disable the button and relabel it -- mirroring the
         # "Already in Tag Library" treatment of the library button. The wiki
-        # dialog is modal, so the image selection cannot change while it is
-        # open, and this state stays accurate until the button is used.
+        # is non-modal, so the host calls this again whenever the selection,
+        # the images' tags or the Tag Library change.
         self.add_to_images_button.setText('Add to Selected Images')
         can_add_to_images = (self.add_to_selected_images_callback is not None
                              and bool(display_tag))

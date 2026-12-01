@@ -446,6 +446,7 @@ class MainWindow(QMainWindow):
                 self.auto_captioner.update_console_text_edit(
                     'TagGUI Plus will close as soon as captioning stops.')
             return
+        self._close_wiki_dialogs()
         # When removing app data for an uninstall, skip every save so nothing
         # that was just deleted (settings, completion store, etc.) is recreated.
         if self.is_removing_app_data:
@@ -1768,6 +1769,8 @@ class MainWindow(QMainWindow):
         """Show the wiki menu items and shortcuts only for enabled wikis."""
         self.open_danbooru_wiki_action.setVisible(is_wiki_enabled(DANBOORU))
         self.open_gelbooru_wiki_action.setVisible(is_wiki_enabled(GELBOORU))
+        self._close_wiki_dialogs([site for site in (DANBOORU, GELBOORU)
+                                  if not is_wiki_enabled(site)])
         self._apply_tag_library_dialog_shortcuts()
 
     @Slot()
@@ -1994,46 +1997,78 @@ class MainWindow(QMainWindow):
         # Extra (secondary) shortcuts can still fire while the wiki is off.
         if not is_wiki_enabled(DANBOORU):
             return
-        in_group_mode = self.image_tags_editor.is_group_mode()
-        danbooru_wiki_dialog = DanbooruWikiDialog(
-            self, tag if tag.strip() else '',
-            tag_library_model=self.tag_library_model,
-            add_to_library_callback=self.add_wiki_tag_to_library,
-            add_to_selected_images_callback=(
-                self.add_wiki_tag_to_selected_images),
-            selected_images_have_tag_callback=(
-                self.wiki_selected_images_have_tag),
-            add_to_current_image_callback=(
-                self.add_wiki_tag_to_current_image if in_group_mode else None),
-            current_image_has_tag_callback=(
-                self.wiki_current_image_has_tag if in_group_mode else None))
-        # Destroy the dialog (and its timers/threads) deterministically on the
-        # GUI thread when it closes, instead of leaking one live dialog per
-        # open.
-        danbooru_wiki_dialog.setAttribute(
-            Qt.WidgetAttribute.WA_DeleteOnClose, True)
-        danbooru_wiki_dialog.exec()
+        self._show_wiki_dialog(DANBOORU, DanbooruWikiDialog, tag)
 
     @Slot(str)
     def show_gelbooru_wiki_dialog(self, tag: str = ''):
         if not is_wiki_enabled(GELBOORU):
             return
-        in_group_mode = self.image_tags_editor.is_group_mode()
-        gelbooru_wiki_dialog = GelbooruWikiDialog(
-            self, tag if tag.strip() else '',
+        self._show_wiki_dialog(GELBOORU, GelbooruWikiDialog, tag)
+
+    def _open_wiki_dialog(self, site):
+        """The open (non-modal) wiki dialog for ``site``, or None."""
+        dialog = getattr(self, '_wiki_dialogs', {}).get(site)
+        if (dialog is None or not shiboken6.isValid(dialog)
+                or dialog._torn_down):
+            return None
+        return dialog
+
+    def _open_wiki_dialogs(self) -> list:
+        return [dialog for dialog in (self._open_wiki_dialog(site)
+                                      for site in (DANBOORU, GELBOORU))
+                if dialog is not None]
+
+    def _show_wiki_dialog(self, site, dialog_class, tag: str):
+        """Show the wiki without blocking the main window. Each wiki has one
+        window: asking for it again brings it to the front (looking up the
+        new tag, if any) instead of opening a second one."""
+        tag = tag if tag.strip() else ''
+        dialog = self._open_wiki_dialog(site)
+        if dialog is not None:
+            dialog.show_tag(tag)
+            return
+        dialog = dialog_class(
+            self, tag,
             tag_library_model=self.tag_library_model,
             add_to_library_callback=self.add_wiki_tag_to_library,
             add_to_selected_images_callback=(
                 self.add_wiki_tag_to_selected_images),
             selected_images_have_tag_callback=(
                 self.wiki_selected_images_have_tag),
-            add_to_current_image_callback=(
-                self.add_wiki_tag_to_current_image if in_group_mode else None),
-            current_image_has_tag_callback=(
-                self.wiki_current_image_has_tag if in_group_mode else None))
-        gelbooru_wiki_dialog.setAttribute(
-            Qt.WidgetAttribute.WA_DeleteOnClose, True)
-        gelbooru_wiki_dialog.exec()
+            add_to_current_image_callback=self.add_wiki_tag_to_current_image,
+            current_image_has_tag_callback=self.wiki_current_image_has_tag)
+        dialog.set_current_image_button_visible(
+            self.image_tags_editor.is_group_mode())
+        # Destroy the dialog (and its timers/threads) deterministically on the
+        # GUI thread when it closes, instead of leaking one live dialog per
+        # open.
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        if not hasattr(self, '_wiki_dialogs'):
+            self._wiki_dialogs = {}
+        self._wiki_dialogs[site] = dialog
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    @Slot()
+    def _schedule_wiki_dialog_refresh(self, *args):
+        """The wikis stay open while the main window is used, so refresh their
+        selection-dependent buttons once the current change settles."""
+        if self._open_wiki_dialogs():
+            self._wiki_refresh_timer.start()
+
+    @Slot()
+    def _refresh_wiki_dialogs(self):
+        in_group_mode = self.image_tags_editor.is_group_mode()
+        for dialog in self._open_wiki_dialogs():
+            dialog.set_current_image_button_visible(in_group_mode)
+            dialog.update_add_to_library_button_state()
+
+    def _close_wiki_dialogs(self, sites=(DANBOORU, GELBOORU)):
+        for site in sites:
+            dialog = self._open_wiki_dialog(site)
+            if dialog is not None:
+                dialog.close()
 
     def create_menus(self):
         self.menu_bar = self.menuBar()
@@ -2295,6 +2330,19 @@ class MainWindow(QMainWindow):
         self.image_viewer.image_context_menu_requested.connect(
             self._show_image_preview_menu)
         self.tag_counter_model.modelReset.connect(self.track_all_tags_changes)
+        # Non-modal wikis: keep their "Add to ..." buttons in step with the
+        # selection, the images' tags and the Tag Library.
+        self._wiki_refresh_timer = QTimer(self)
+        self._wiki_refresh_timer.setSingleShot(True)
+        self._wiki_refresh_timer.setInterval(0)
+        self._wiki_refresh_timer.timeout.connect(self._refresh_wiki_dialogs)
+        for signal in (self.image_list_selection_model.selectionChanged,
+                       self.image_list_selection_model.currentChanged,
+                       self.image_list_model.dataChanged,
+                       self.image_list_model.modelReset,
+                       self.image_list_model.rowsRemoved,
+                       self.tag_library_model.modelReset):
+            signal.connect(self._schedule_wiki_dialog_refresh)
         # Connecting the signal directly without `isVisible()` causes the menu
         # item to be unchecked when the widget is an inactive tab.
         self.image_list.visibilityChanged.connect(
