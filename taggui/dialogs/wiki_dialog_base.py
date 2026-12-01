@@ -537,9 +537,13 @@ class BaseWikiDialog(QDialog):
         if tag.strip() and self.normalize_tag(tag) != self.current_tag():
             self.load_tag(tag, add_to_history=True)
             self._select_all_on_next_silent_set = True
+        # Keep the window where the user left it: a dialog not flagged as
+        # moved is re-centred over the main window whenever it is shown.
+        self.setAttribute(Qt.WidgetAttribute.WA_Moved, True)
         if self.isMinimized():
             self.showNormal()
-        self.show()
+        elif not self.isVisible():
+            self.show()
         self.raise_()
         self.activateWindow()
         self.search_line_edit.setFocus()
