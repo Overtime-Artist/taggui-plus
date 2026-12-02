@@ -543,6 +543,12 @@ class GroupTagsPanel(QWidget):
         self.tag_list.escape_navigation.connect(
             self.escape_selection_requested)
         self._model.rename_requested.connect(self._on_rename_requested)
+        # Category colors can change from anywhere (wiki category prompt, Tag
+        # Library dialog), so repaint on every library change, like the
+        # single-image tag list does.
+        self.tag_library_model.modelReset.connect(self._refresh_tag_colors)
+        self.tag_library_model.categories_changed.connect(
+            self._refresh_tag_colors)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
