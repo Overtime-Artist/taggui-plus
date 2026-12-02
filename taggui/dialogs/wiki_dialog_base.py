@@ -162,6 +162,8 @@ TAG_GROUP_NORMALIZED_PREFIX = 'tag_group:'
 # Typing this prefix searches the wiki only: a missing page shows "not found"
 # instead of falling back to a posts search.
 WIKI_SEARCH_PREFIX = 'wiki:'
+# A leading "posts:" searches posts; commas separate its tags.
+POSTS_SEARCH_PREFIX = 'posts:'
 # Wiki-only namespaces. These are typed and shown as "help: pixiv" (space after
 # the colon) but looked up as "help:pixiv". They are never post tags, so a
 # missing page doesn't fall back to a posts search.
@@ -204,6 +206,24 @@ def strip_wiki_search_prefix(text: str):
     return False, stripped
 
 
+def split_autocomplete_segment(text: str) -> tuple[str, str]:
+    """Split multi-tag search text into (head, tag being typed).
+
+    Commas separate tags and a leading "posts:" starts a posts search, so only
+    the text after the last of these is looked up: "posts: dog, ca" ->
+    ("posts: dog, ", "ca"). Single-tag text has an empty head.
+    """
+    text = str(text or '')
+    comma_position = text.rfind(',')
+    if comma_position >= 0:
+        cut = comma_position + 1
+    elif text.lstrip().casefold().startswith(POSTS_SEARCH_PREFIX):
+        cut = len(text) - len(text.lstrip()) + len(POSTS_SEARCH_PREFIX)
+    else:
+        return '', text
+    return text[:cut].rstrip() + ' ', text[cut:].lstrip()
+
+
 def completion_filter_text(text: str) -> str:
     """The search-box text as the autocomplete popup should filter on it:
     without a "wiki:" prefix and with namespaces in their display form."""
@@ -221,9 +241,12 @@ class TagNameOnlyCompleter(QCompleter):
         super().__init__(model, parent)
         self.display_to_tag = {}
         self.prev_completion = ''
+        # Earlier tags of a multi-tag search ("posts: dog, "), kept in front
+        # of the chosen suggestion.
+        self.text_head = ''
 
     def setCompletionPrefix(self, prefix: str):
-        prefix = completion_filter_text(prefix)
+        prefix = completion_filter_text(split_autocomplete_segment(prefix)[1])
         self.prev_completion = prefix
         super().setCompletionPrefix(prefix)
 
@@ -233,9 +256,9 @@ class TagNameOnlyCompleter(QCompleter):
         completion = super().pathFromIndex(index)
         tag_name = self.display_to_tag.get(completion, '')
         if tag_name:
-            return display_wiki_title(tag_name)
-        return display_wiki_title(AUTOCOMPLETE_ANY_SUFFIX_PATTERN.sub(
-            '', completion).strip())
+            return self.text_head + display_wiki_title(tag_name)
+        return self.text_head + display_wiki_title(
+            AUTOCOMPLETE_ANY_SUFFIX_PATTERN.sub('', completion).strip())
 
     def insertText(self, completion: str):
         tag_name = self.display_to_tag.get(completion, '')
@@ -1094,6 +1117,13 @@ class BaseWikiDialog(QDialog):
     @Slot(str)
     def apply_autocomplete_selection(self, selected_text: str):
         if not selected_text:
+            return
+        if self.search_completer.text_head:
+            # A suggestion for a later tag of a multi-tag search: run the
+            # whole search, like choosing a suggestion for a single tag does.
+            # This slot runs before the line edit takes the completion.
+            self.search_line_edit.setText(selected_text)
+            self.search_tag()
             return
         selected_tag = self.extract_tag_name_from_search_text(selected_text)
         if not selected_tag:

@@ -22,6 +22,7 @@ from dialogs.wiki_dialog_base import (AUTOCOMPLETE_ANY_SUFFIX_PATTERN, AUTOCOMPL
                                      BaseWikiDialog, TAG_GROUP_NORMALIZED_PREFIX,
                                      TAG_GROUP_SEARCH_PREFIX, display_wiki_title,
                                      join_wiki_namespace, park_running_threads,
+                                     split_autocomplete_segment,
                                      split_wiki_namespace,
                                      strip_wiki_search_prefix)
 
@@ -2601,7 +2602,9 @@ class DanbooruWikiDialog(OriginalsMixin, BaseWikiDialog):
 
     @Slot(str)
     def queue_autocomplete_search(self, search_text: str):
-        trimmed_search_text = search_text.strip()
+        head, segment = split_autocomplete_segment(search_text)
+        self.search_completer.text_head = head
+        trimmed_search_text = segment.strip()
         if len(trimmed_search_text) < 1:
             self.current_autocomplete_query = ''
             self.autocomplete_display_to_tag = {}
