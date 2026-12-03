@@ -995,6 +995,13 @@ class BaseWikiDialog(QDialog):
             return False
         self._search_trigger_claimed = True
         QTimer.singleShot(0, self._release_search_trigger)
+        # Enter on a suggestion for a later tag of a multi-tag search only
+        # inserts that tag (see `apply_autocomplete_selection`). Enter fires
+        # returnPressed before the completer's activated, so stop it here.
+        popup = self.search_completer.popup()
+        if (self.search_completer.text_head and popup is not None
+                and popup.isVisible() and popup.currentIndex().isValid()):
+            return False
         return True
 
     def _release_search_trigger(self):
@@ -1157,11 +1164,11 @@ class BaseWikiDialog(QDialog):
         if not selected_text:
             return
         if self.search_completer.text_head:
-            # A suggestion for a later tag of a multi-tag search: run the
-            # whole search, like choosing a suggestion for a single tag does.
-            # This slot runs before the line edit takes the completion.
+            # A suggestion for a later tag of a multi-tag search: only insert
+            # it, so the user can keep adding tags and press Enter to search
+            # (`_claim_search_trigger` stops that Enter from searching).
             self.search_line_edit.setText(selected_text)
-            self.search_tag()
+            self.search_line_edit.setFocus()
             return
         selected_tag = self.extract_tag_name_from_search_text(selected_text)
         if not selected_tag:
