@@ -531,6 +531,44 @@ class BaseWikiDialog(QDialog):
         # Push buttons would otherwise use Left / Right to move focus.
         for button in self.findChildren(QPushButton):
             button.installEventFilter(self)
+        self._widen_to_fit_footer(footer_layout)
+
+    def _widen_to_fit_footer(self, footer_layout: QHBoxLayout):
+        """Widen the default window so the footer buttons' longest texts
+        ("Already in Selected Images") fit with the user's font size."""
+        longest_texts = {
+            self.add_to_library_button: 'Already in Tag Library',
+            self.add_to_images_button: 'Already in Selected Images',
+            self.add_to_current_image_button: 'Already in Current Image',
+        }
+        saved = [(button, button.text(), button.styleSheet())
+                 for button in longest_texts]
+        # The dialog is reused, so size for grid mode (where the current-image
+        # button is shown) even if it is currently hidden.
+        current_image_hidden = self.add_to_current_image_button.isHidden()
+        self.add_to_current_image_button.setVisible(True)
+        needed_width = 0
+        # The disabled ("Already in ...") style can change button padding.
+        for style in ('', self.get_disabled_button_stylesheet()):
+            for button, text in longest_texts.items():
+                button.setText(text)
+                button.setStyleSheet(style)
+            footer_layout.invalidate()
+            needed_width = max(needed_width,
+                               footer_layout.sizeHint().width())
+        for button, text, style in saved:
+            button.setText(text)
+            button.setStyleSheet(style)
+        self.add_to_current_image_button.setHidden(current_image_hidden)
+        footer_layout.invalidate()
+        margins = self.layout().contentsMargins()
+        needed_width += margins.left() + margins.right()
+        screen = self.screen()
+        if screen is not None:
+            needed_width = min(needed_width,
+                               screen.availableGeometry().width())
+        if needed_width > self.width():
+            self.resize(needed_width, self.height())
 
     def _finish_wiki_init(self, tag: str):
         self.load_tag(tag, add_to_history=True)
