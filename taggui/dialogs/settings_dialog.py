@@ -1301,6 +1301,9 @@ class SettingsDialog(QDialog):
             if not available:
                 status = ('No secure password store is available on this '
                           'computer, so an API token can\'t be saved.')
+                if sys.platform.startswith('linux'):
+                    status += (' Install and unlock a keyring service such '
+                               'as GNOME Keyring or KWallet.')
             elif saved:
                 status = f'A token is saved in {credentials.store_name()}.'
         self.lm_studio_token_status_label.setText(status)
