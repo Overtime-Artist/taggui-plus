@@ -259,24 +259,35 @@ class CaptionSettingsForm(QVBoxLayout):
         basic_settings_form.addRow('Model', self.model_combo_box)
         self.prompt_label = QLabel('Prompt')
         basic_settings_form.addRow(self.prompt_label, self.prompt_text_edit)
-        basic_settings_form.addRow(self.ignore_system_prompt_container)
+        # The rows below the "Ignore LM Studio's system prompt" row go in a
+        # separate form, with that row between the two forms rather than in
+        # one. Its label wraps, and a `QFormLayout` can lay out a wrapping
+        # row with a height worked out for a different panel width (a Qt
+        # bug), clipping the label to one line and leaving a gap below it.
+        lower_basic_settings_form = QFormLayout()
+        lower_basic_settings_form.setRowWrapPolicy(
+            QFormLayout.RowWrapPolicy.WrapAllRows)
+        lower_basic_settings_form.setFieldGrowthPolicy(
+            QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         self.caption_start_label = QLabel('Start caption with')
-        basic_settings_form.addRow(self.caption_start_label,
-                                   self.caption_start_line_edit)
+        lower_basic_settings_form.addRow(self.caption_start_label,
+                                         self.caption_start_line_edit)
         self.caption_destination_label = QLabel('Destination')
-        basic_settings_form.addRow(self.caption_destination_label,
-                                   self.caption_destination_combo_box)
+        lower_basic_settings_form.addRow(self.caption_destination_label,
+                                         self.caption_destination_combo_box)
         self.caption_position_label = QLabel('Tag position')
-        basic_settings_form.addRow(self.caption_position_label,
-                                   self.caption_position_combo_box)
+        lower_basic_settings_form.addRow(self.caption_position_label,
+                                         self.caption_position_combo_box)
         self.natural_language_position_label = QLabel(
             'Natural language position')
-        basic_settings_form.addRow(self.natural_language_position_label,
-                                   self.natural_language_position_combo_box)
+        lower_basic_settings_form.addRow(
+            self.natural_language_position_label,
+            self.natural_language_position_combo_box)
         self.device_label = QLabel('Device')
-        basic_settings_form.addRow(self.device_label, self.device_combo_box)
-        basic_settings_form.addRow(self.load_in_4_bit_container)
-        basic_settings_form.addRow(self.remove_tag_separators_container)
+        lower_basic_settings_form.addRow(self.device_label,
+                                         self.device_combo_box)
+        lower_basic_settings_form.addRow(self.load_in_4_bit_container)
+        lower_basic_settings_form.addRow(self.remove_tag_separators_container)
 
         self.wd_tagger_settings_form_container = QWidget()
         wd_tagger_settings_form = QFormLayout(
@@ -415,6 +426,8 @@ class CaptionSettingsForm(QVBoxLayout):
         self.advanced_settings_shown = False
 
         self.addLayout(basic_settings_form)
+        self.addWidget(self.ignore_system_prompt_container)
+        self.addLayout(lower_basic_settings_form)
         self.addWidget(self.wd_tagger_settings_form_container)
         self.horizontal_line = HorizontalLine()
         self.addWidget(self.horizontal_line)
