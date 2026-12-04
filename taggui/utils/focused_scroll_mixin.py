@@ -1,7 +1,7 @@
 from typing import Callable
 
 from PySide6.QtCore import QEvent, QObject, Qt
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QComboBox, QWidget
 
 
 class ClickAwayFocusClearer(QObject):
@@ -92,6 +92,18 @@ class FocusedScrollMixin:
     def focusInEvent(self, event):
         super().focusInEvent(event)
         _get_click_away_focus_clearer().start(self)
+
+    def keyPressEvent(self, event):
+        # Enter opens a focused (non-editable) dropdown, like Space/Alt+Down;
+        # once open, the popup handles the arrows and Enter to choose.
+        if (isinstance(self, QComboBox) and not self.isEditable()
+                and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+                and event.modifiers() in (Qt.KeyboardModifier.NoModifier,
+                                          Qt.KeyboardModifier.KeypadModifier)):
+            self.showPopup()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def focusOutEvent(self, event):
         super().focusOutEvent(event)
