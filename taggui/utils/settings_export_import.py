@@ -346,7 +346,8 @@ EXPORT_CATEGORIES = {
             'insert_space_after_tag_separator', 'autocomplete_tags',
             'disable_new_tag_auto_select',
             'models_directory_path', 'image_editor_executable_path',
-            # The LM Studio API token is deliberately not exported.
+            # The LM Studio API token is kept in the OS password store, so it
+            # is never exported.
             'lm_studio_enabled', 'lm_studio_server_url',
             'lm_studio_auto_unload',
             'image_tags_token_limit',

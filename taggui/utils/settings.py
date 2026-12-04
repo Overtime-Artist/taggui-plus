@@ -86,7 +86,6 @@ DEFAULT_SETTINGS = {
     # 127.0.0.1 rather than localhost: on Windows, a failed connection to
     # localhost takes twice as long to give up.
     'lm_studio_server_url': 'http://127.0.0.1:1234',
-    'lm_studio_api_token': '',
     'lm_studio_auto_unload': True,
     'image_editor_executable_path': '',
     'caption_destination': 'Tags',

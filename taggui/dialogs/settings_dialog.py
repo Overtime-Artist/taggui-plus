@@ -22,6 +22,9 @@ from utils.gelbooru_session import (
     reset_api_key_state as reset_gelbooru_api_key_state,
     verify_api_key as verify_gelbooru_api_key)
 from utils.enums import ThemeMode
+from utils.lm_studio_token import (get_saved_token as get_saved_lm_studio_token,
+                                   remove_token as remove_lm_studio_token,
+                                   save_token as save_lm_studio_token)
 from utils.settings_export_import import (EXPORT_CATEGORIES,
                                           backup_all_settings)
 from utils.settings import (DEFAULT_SETTINGS, REORDER_OPTIONS, get_settings,
@@ -603,18 +606,44 @@ class SettingsDialog(QDialog):
         grid_layout.addWidget(self.lm_studio_server_url_line_edit, row, 1)
         row += 1
 
-        self.lm_studio_api_token_line_edit = SettingsLineEdit(
-            key='lm_studio_api_token',
-            default=DEFAULT_SETTINGS['lm_studio_api_token'])
+        # Kept in the OS password store like the wiki API keys (never in
+        # QSettings). The saved token is never shown again or put back into
+        # the field.
+        self.lm_studio_api_token_line_edit = QLineEdit()
         self.lm_studio_api_token_line_edit.setEchoMode(
             QLineEdit.EchoMode.Password)
-        self.lm_studio_api_token_line_edit.setPlaceholderText(
-            'Only needed if LM Studio requires an API token')
+        self.lm_studio_api_token_line_edit.setInputMethodHints(
+            Qt.InputMethodHint.ImhHiddenText
+            | Qt.InputMethodHint.ImhSensitiveData
+            | Qt.InputMethodHint.ImhNoPredictiveText)
+        self.lm_studio_api_token_line_edit.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.NoContextMenu)
         grid_layout.addWidget(QLabel('LM Studio API token'), row, 0,
                               Qt.AlignmentFlag.AlignRight
                               | Qt.AlignmentFlag.AlignVCenter)
         grid_layout.addWidget(self.lm_studio_api_token_line_edit, row, 1)
         row += 1
+
+        self.lm_studio_token_save_button = QPushButton('Save Token')
+        self.lm_studio_token_save_button.setAutoDefault(False)
+        self.lm_studio_token_save_button.clicked.connect(
+            self._save_lm_studio_token)
+        self.lm_studio_token_remove_button = QPushButton('Remove Token')
+        self.lm_studio_token_remove_button.setAutoDefault(False)
+        self.lm_studio_token_remove_button.clicked.connect(
+            self._remove_lm_studio_token)
+        token_buttons_layout = QHBoxLayout()
+        token_buttons_layout.addWidget(self.lm_studio_token_save_button)
+        token_buttons_layout.addWidget(self.lm_studio_token_remove_button)
+        token_buttons_layout.addStretch()
+        grid_layout.addLayout(token_buttons_layout, row, 1)
+        row += 1
+
+        self.lm_studio_token_status_label = QLabel()
+        self.lm_studio_token_status_label.setWordWrap(True)
+        grid_layout.addWidget(self.lm_studio_token_status_label, row, 1)
+        row += 1
+        self._refresh_lm_studio_token_state()
 
         self.lm_studio_auto_unload_check_box = SettingsBigCheckBox(
             key='lm_studio_auto_unload',
@@ -1259,10 +1288,55 @@ class SettingsDialog(QDialog):
         # Hide all models
         save_hidden_model_ids(list(MODELS))
 
+    def _refresh_lm_studio_token_state(self, status: str = ''):
+        available = credentials.is_store_available()
+        saved = bool(get_saved_lm_studio_token())
+        self.lm_studio_api_token_line_edit.setEnabled(available)
+        self.lm_studio_token_save_button.setEnabled(available)
+        self.lm_studio_token_remove_button.setEnabled(saved)
+        self.lm_studio_api_token_line_edit.setPlaceholderText(
+            'Saved (hidden). Enter a new token to replace it.' if saved
+            else 'Only needed if LM Studio requires an API token')
+        if not status:
+            if not available:
+                status = ('No secure password store is available on this '
+                          'computer, so an API token can\'t be saved.')
+            elif saved:
+                status = f'A token is saved in {credentials.store_name()}.'
+        self.lm_studio_token_status_label.setText(status)
+        self.lm_studio_token_status_label.setVisible(bool(status))
+
+    @Slot()
+    def _save_lm_studio_token(self):
+        token = self.lm_studio_api_token_line_edit.text().strip()
+        if not token:
+            self._refresh_lm_studio_token_state('Enter a token to save.')
+            return
+        try:
+            save_lm_studio_token(token)
+        except Exception as exception:
+            self._refresh_lm_studio_token_state(
+                f'The token could not be saved: {exception}')
+            return
+        self.lm_studio_api_token_line_edit.clear()
+        self._refresh_lm_studio_token_state()
+
+    @Slot()
+    def _remove_lm_studio_token(self):
+        self.lm_studio_api_token_line_edit.clear()
+        if remove_lm_studio_token():
+            self._refresh_lm_studio_token_state('Removed from this computer.')
+        else:
+            self._refresh_lm_studio_token_state(
+                'The token could not be removed from the password store.')
+
     @Slot()
     def test_lm_studio_connection(self):
+        # A token typed in but not saved yet is tested as well.
+        token = (self.lm_studio_api_token_line_edit.text().strip()
+                 or get_saved_lm_studio_token())
         client = LmStudioClient(self.lm_studio_server_url_line_edit.text(),
-                                self.lm_studio_api_token_line_edit.text())
+                                token)
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             model_keys = client.list_vision_model_keys()

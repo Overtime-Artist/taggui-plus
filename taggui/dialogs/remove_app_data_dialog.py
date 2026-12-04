@@ -93,19 +93,19 @@ class RemoveAppDataDialog(QDialog):
         self.settings_check_box.setChecked(True)
         layout.addWidget(self.settings_check_box)
 
-        # --- Saved website logins (only if one is saved) ---
+        # --- Saved API keys and tokens (only if one is saved) ---
         self.logins_check_box = None
         saved_login_sites = app_data.get_saved_login_site_names()
         if saved_login_sites:
             sites = ', '.join(saved_login_sites)
             self.logins_check_box = QCheckBox(
-                f'Saved website logins ({sites} API key)')
+                f'Saved API keys and tokens ({sites})')
             self.logins_check_box.setChecked(True)
             layout.addWidget(self.logins_check_box)
             layout.addWidget(self._hint(
-                'Stored in your system password store. Removing it here only '
-                'deletes it from this computer; to revoke the key itself, '
-                'delete it on the website too (e.g. '
+                'Stored in your system password store. Removing them here '
+                'only deletes them from this computer; to revoke a website '
+                'key itself, delete it on the website too (e.g. '
                 'danbooru.donmai.us/api_keys).'))
 
         # --- Never-pick marks in the loaded folder (only if there are any) ---
@@ -244,7 +244,7 @@ class RemoveAppDataDialog(QDialog):
         if remove_settings:
             selected_lines.append('\u2022 App settings')
         if remove_logins:
-            selected_lines.append('\u2022 Saved website logins (API keys)')
+            selected_lines.append('\u2022 Saved API keys and tokens')
         if remove_never_pick:
             selected_lines.append(
                 '\u2022 Validation set "never pick" marks in the loaded folder')
@@ -270,7 +270,7 @@ class RemoveAppDataDialog(QDialog):
         if remove_caches and not app_data.remove_caches():
             failures.append('caches')
         if remove_logins and not app_data.remove_saved_logins():
-            failures.append('saved website logins')
+            failures.append('saved API keys and tokens')
         if remove_never_pick and remove_never_pick_files(
                 self._never_pick_files):
             failures.append('"never pick" marks files')

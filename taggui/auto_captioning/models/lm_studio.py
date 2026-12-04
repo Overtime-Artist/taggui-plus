@@ -27,6 +27,7 @@ from auto_captioning.auto_captioning_model import (AutoCaptioningModel,
                                                    release_memory)
 from utils.enums import CaptionDestination
 from utils.image import Image
+from utils.lm_studio_token import get_saved_token
 from utils.settings import DEFAULT_SETTINGS, get_settings
 
 # Model IDs in the Model dropdown that start with this prefix are run in LM
@@ -70,9 +71,7 @@ def get_server_settings() -> dict:
         'server_url': settings.value(
             'lm_studio_server_url',
             defaultValue=DEFAULT_SETTINGS['lm_studio_server_url'], type=str),
-        'api_token': settings.value(
-            'lm_studio_api_token',
-            defaultValue=DEFAULT_SETTINGS['lm_studio_api_token'], type=str),
+        'api_token': get_saved_token(),
         'auto_unload': settings.value(
             'lm_studio_auto_unload',
             defaultValue=DEFAULT_SETTINGS['lm_studio_auto_unload'], type=bool),

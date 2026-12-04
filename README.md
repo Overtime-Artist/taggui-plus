@@ -225,7 +225,7 @@ You can also clear just the thumbnail cache from
 | Scan caches (`dimension_cache.json`, `caption_cache.json`, `completion_cache.json`) | `%LOCALAPPDATA%\taggui` | `~/Library/Caches/taggui` | `~/.cache/taggui` |
 | Settings backups made by Reset to Defaults (`settings-backup-*.json`) | `%LOCALAPPDATA%\taggui` | `~/Library/Caches/taggui` | `~/.cache/taggui` |
 | Danbooru wiki browser profile (Cloudflare/login cookies and a small cache) | `%APPDATA%\taggui\taggui\QtWebEngine\taggui-danbooru` and `%LOCALAPPDATA%\taggui\taggui\cache\QtWebEngine\taggui-danbooru` | A `QtWebEngine/taggui-danbooru` folder under `~/Library/Application Support/taggui` and under `~/Library/Caches/taggui` | A `QtWebEngine/taggui-danbooru` folder under `~/.local/share/taggui` and under `~/.cache/taggui` |
-| Saved Danbooru API key (only if you added one) | Windows Credential Manager, generic credential `TagGUI Plus` | Keychain, service `TagGUI Plus` | Secret Service keyring, service `TagGUI Plus` |
+| Saved Danbooru/Gelbooru API keys and LM Studio API token (only if you added them) | Windows Credential Manager, generic credentials containing `TagGUI Plus` | Keychain, service `TagGUI Plus` | Secret Service keyring, service `TagGUI Plus` |
 | Downloaded captioning models (often several GB) | Your configured models directory, or the Hugging Face cache `%USERPROFILE%\.cache\huggingface` (or wherever `HF_HUB_CACHE` / `HF_HOME` points) | Your models directory, or `~/.cache/huggingface` | Your models directory, or `~/.cache/huggingface` |
 | Validation set "never pick" marks | Hidden `.taggui_validation.json` in each image folder that has marks | Same | Same |
 
@@ -970,7 +970,11 @@ the caption. Nothing extra needs to be installed in TagGUI Plus.
    - tick **Use models running in LM Studio's "Local API server"**;
    - check that **LM Studio server address** matches the address from step 2;
    - leave **LM Studio API token** empty unless LM Studio's server is set to
-     require an API token (then paste the token here);
+     require an API token. If it is, paste the token and click **`Save
+     Token`**. Like the wiki API keys, the token is kept in your system
+     password store (Windows Credential Manager on Windows), not in TagGUI
+     Plus's settings, so it is never included in exported settings.
+     **`Remove Token`** deletes it;
    - click **`Test Connection`**. It lists the image-capable models LM
      Studio offers, or explains what's wrong.
 4. Close Settings. The **Model** dropdown in the Auto-Captioner pane now starts
