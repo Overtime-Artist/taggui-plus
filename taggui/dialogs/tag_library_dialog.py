@@ -8,7 +8,7 @@ from PySide6.QtCore import (QAbstractTableModel, QCoreApplication, QModelIndex,
                             QPoint, QRect, Qt, QTimer, Signal, Slot)
 from PySide6.QtGui import (QAction, QColor, QInputMethodEvent, QKeySequence,
                            QPalette, QTextCharFormat)
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication,
                                 QDialog, QFileDialog,
                                 QHeaderView, QHBoxLayout, QLabel, QLineEdit,
                                 QListWidget, QListWidgetItem, QMenu, QMessageBox,
@@ -451,7 +451,7 @@ class CategoryDelegate(QStyledItemDelegate):
         self._model = tag_library_model
 
     def createEditor(self, parent, option, index):
-        combo = QComboBox(parent)
+        combo = FocusedScrollComboBox(parent)
         combo.addItem('(none)', '')
         for cat in self._model.get_categories():
             combo.addItem(cat['name'], cat['id'])

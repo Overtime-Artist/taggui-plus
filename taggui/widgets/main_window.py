@@ -11,7 +11,7 @@ from PySide6.QtCore import (QEvent, QEventLoop, QItemSelectionModel,
                             QUrl, Qt, Signal, Slot)
 from PySide6.QtGui import (QAction, QColor, QCloseEvent, QDesktopServices, QFont, QIcon,
                            QKeySequence, QPalette, QPixmap, QShortcut)
-from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QGridLayout,
+from PySide6.QtWidgets import (QApplication, QFileDialog, QGridLayout,
                                QHBoxLayout, QMainWindow, QDialog, QDockWidget, QLabel,
                                QMenu, QMessageBox, QPushButton, QScrollArea,
                                QStackedWidget,
@@ -46,6 +46,7 @@ from utils.key_press_forwarder import KeyPressForwarder
 from utils.completion_store import get_completion_store
 from utils.settings import (DEFAULT_SETTINGS, get_settings, get_tag_separator,
                             get_hidden_model_ids, migrate_settings)
+from utils.settings_widgets import FocusedScrollComboBox
 from utils.settings_export_import import (import_settings, load_settings_from_file,
                                           save_settings_to_file)
 from utils.shortcut_remover import ShortcutRemover
@@ -2843,7 +2844,7 @@ class MainWindow(QMainWindow):
             layout.addWidget(QLabel(
                 f'The tag "{tag}" was fully removed from All Tags.\n\n'
                 f'Also remove the tag "{tag}" from the Tag Library?'))
-            combo_box = QComboBox(dialog)
+            combo_box = FocusedScrollComboBox(dialog)
             combo_box.addItems([KEEP, REMOVE])
             combo_box.setCurrentIndex(1 if remove_by_default else 0)
             confirm_button = QPushButton('Confirm', dialog)
@@ -2852,6 +2853,9 @@ class MainWindow(QMainWindow):
             confirm_button.clicked.connect(dialog.accept)
             layout.addWidget(combo_box)
             layout.addWidget(confirm_button)
+            # Start on Confirm so the dropdown isn't focused (and so doesn't
+            # react to the mouse wheel) until the user clicks it.
+            confirm_button.setFocus()
             if dialog.exec() == QDialog.DialogCode.Accepted:
                 if combo_box.currentText() == REMOVE:
                     self.tag_library_model.remove_tags(tag_library_tags)
@@ -2885,7 +2889,7 @@ class MainWindow(QMainWindow):
             combo_boxes = []
             for row, tag in enumerate(tag_library_tags):
                 grid_layout.addWidget(QLabel(tag, table_container), row, 0)
-                combo_box = QComboBox(table_container)
+                combo_box = FocusedScrollComboBox(table_container)
                 combo_box.addItems([KEEP, REMOVE])
                 combo_box.setCurrentIndex(1 if remove_by_default else 0)
                 grid_layout.addWidget(combo_box, row, 1)
