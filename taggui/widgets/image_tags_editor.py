@@ -99,6 +99,9 @@ def show_category_assignment_prompt(parent: QWidget,
         layout.addWidget(label)
         layout.addWidget(combo_box)
         layout.addWidget(confirm_button)
+        # Start on Confirm so the dropdown isn't focused (and so doesn't
+        # react to the mouse wheel) until the user clicks or tabs to it.
+        confirm_button.setFocus()
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         category_id = combo_box.currentData()
@@ -136,6 +139,7 @@ def show_category_assignment_prompt(parent: QWidget,
     layout.addWidget(label)
     layout.addWidget(scroll_area)
     layout.addWidget(confirm_button)
+    confirm_button.setFocus()
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return
     tags_to_clear = []
