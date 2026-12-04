@@ -44,6 +44,8 @@ from utils.enums import (CaptionDestination, ImageListSortBy, SortOrder,
 from utils.image import Image
 from utils.key_press_forwarder import KeyPressForwarder
 from utils.completion_store import get_completion_store
+from auto_captioning.models.lm_studio import (
+    get_server_settings as get_lm_studio_server_settings)
 from utils.settings import (DEFAULT_SETTINGS, get_settings, get_tag_separator,
                             get_hidden_model_ids, migrate_settings)
 from utils.settings_widgets import FocusedScrollComboBox
@@ -1375,6 +1377,7 @@ class MainWindow(QMainWindow):
             'models_directory_path',
             defaultValue=DEFAULT_SETTINGS['models_directory_path'], type=str)
         old_hidden_models = get_hidden_model_ids()
+        old_lm_studio_settings = get_lm_studio_server_settings()
         self.apply_dialog_title_bar_theme(settings_dialog)
         settings_dialog.exec()
         # If the user removed app data, the app is quitting; don't read the
@@ -1389,7 +1392,11 @@ class MainWindow(QMainWindow):
         new_models_directory = self.settings.value(
             'models_directory_path',
             defaultValue=DEFAULT_SETTINGS['models_directory_path'], type=str)
-        if (new_models_directory != old_models_directory
+        if get_lm_studio_server_settings() != old_lm_studio_settings:
+            # Also refreshes the model dropdown once the server answers.
+            self.auto_captioner.caption_settings_form.fetch_lm_studio_models(
+                clear_first=True)
+        elif (new_models_directory != old_models_directory
                 or get_hidden_model_ids() != old_hidden_models):
             self.auto_captioner.caption_settings_form.refresh_model_list()
 

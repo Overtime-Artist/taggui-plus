@@ -162,6 +162,9 @@ _GENERAL_PREFERENCES_VALIDATORS = {
     'autocomplete_tags': _validate_bool,
     'disable_new_tag_auto_select': _validate_bool,
     'models_directory_path': _validate_str,
+    'lm_studio_enabled': _validate_bool,
+    'lm_studio_server_url': _validate_str,
+    'lm_studio_auto_unload': _validate_bool,
     'image_editor_executable_path': _validate_str,
     'image_tags_token_limit': _make_int_validator(minimum=1, maximum=999999),
     'tag_library_keep_or_remove_default_choice':
@@ -340,6 +343,9 @@ EXPORT_CATEGORIES = {
             'insert_space_after_tag_separator', 'autocomplete_tags',
             'disable_new_tag_auto_select',
             'models_directory_path', 'image_editor_executable_path',
+            # The LM Studio API token is deliberately not exported.
+            'lm_studio_enabled', 'lm_studio_server_url',
+            'lm_studio_auto_unload',
             'image_tags_token_limit',
             'tag_library_keep_or_remove_default_choice', 'tag_library_ask_keep_or_remove',
             'tag_library_new_tag_default_category_id', 'ask_before_assigning_new_tag_category',

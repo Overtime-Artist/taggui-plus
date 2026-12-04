@@ -6,6 +6,8 @@ from auto_captioning.models.llava_1_point_5 import Llava1Point5
 from auto_captioning.models.llava_llama_3 import LlavaLlama3
 from auto_captioning.models.llava_next import (LlavaNext34b, LlavaNextMistral,
                                                LlavaNextVicuna)
+from auto_captioning.models.lm_studio import (LmStudioModel,
+                                              is_lm_studio_model_id)
 from auto_captioning.models.moondream import Moondream1, Moondream2
 from auto_captioning.models.pixai_tagger import PixAiTagger
 from auto_captioning.models.phi_3_vision import Phi3Vision
@@ -52,6 +54,10 @@ MODELS = [
 
 
 def get_model_class(model_id: str) -> type[AutoCaptioningModel]:
+    # Checked first because LM Studio model names often contain the keywords
+    # below (e.g. "qwen3-vl").
+    if is_lm_studio_model_id(model_id):
+        return LmStudioModel
     lowercase_model_id = model_id.lower()
     if 'florence' in lowercase_model_id:
         if 'promptgen' in lowercase_model_id:

@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QGridLayout, 
 
 from models.tag_library_model import TagLibraryModel
 from auto_captioning.models_list import MODELS
+from auto_captioning.models.lm_studio import LmStudioClient, LmStudioError
 from dialogs.remove_app_data_dialog import RemoveAppDataDialog
 from dialogs.wiki_dialog_base import park_running_threads
 from utils import credentials
@@ -576,6 +577,72 @@ class SettingsDialog(QDialog):
         grid_layout.addWidget(QLabel('Models directory'), row, 0,
                               Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
         grid_layout.addLayout(models_dir_layout, row, 1)
+        row += 1
+
+        # LM Studio. Applied without a restart: the main window refreshes the
+        # auto-captioner model dropdown on dialog close if these changed.
+        self.lm_studio_enabled_check_box = SettingsBigCheckBox(
+            key='lm_studio_enabled',
+            default=DEFAULT_SETTINGS['lm_studio_enabled'],
+            text='Use models running in LM Studio\'s "Local API server"')
+        self.lm_studio_enabled_check_box.setToolTip(
+            'Adds the image-capable models available in LM Studio (including '
+            'LM Studio Bionic) to the Model dropdown of the Auto-Captioner. '
+            'LM Studio must be open with its "Local API server" turned on.')
+        grid_layout.addWidget(QLabel('LM Studio'), row, 0,
+                              Qt.AlignmentFlag.AlignRight
+                              | Qt.AlignmentFlag.AlignVCenter)
+        grid_layout.addWidget(self.lm_studio_enabled_check_box, row, 1,
+                              Qt.AlignmentFlag.AlignLeft)
+        row += 1
+
+        self.lm_studio_server_url_line_edit = SettingsLineEdit(
+            key='lm_studio_server_url',
+            default=DEFAULT_SETTINGS['lm_studio_server_url'])
+        self.lm_studio_server_url_line_edit.setPlaceholderText(
+            DEFAULT_SETTINGS['lm_studio_server_url'])
+        self.lm_studio_server_url_line_edit.setToolTip(
+            'The address shown on LM Studio\'s Local API server page '
+            '(usually http://127.0.0.1:1234).')
+        grid_layout.addWidget(QLabel('LM Studio server address'), row, 0,
+                              Qt.AlignmentFlag.AlignRight
+                              | Qt.AlignmentFlag.AlignVCenter)
+        grid_layout.addWidget(self.lm_studio_server_url_line_edit, row, 1)
+        row += 1
+
+        self.lm_studio_api_token_line_edit = SettingsLineEdit(
+            key='lm_studio_api_token',
+            default=DEFAULT_SETTINGS['lm_studio_api_token'])
+        self.lm_studio_api_token_line_edit.setEchoMode(
+            QLineEdit.EchoMode.Password)
+        self.lm_studio_api_token_line_edit.setPlaceholderText(
+            'Only needed if "Require authentication" is on in LM Studio')
+        grid_layout.addWidget(QLabel('LM Studio API token'), row, 0,
+                              Qt.AlignmentFlag.AlignRight
+                              | Qt.AlignmentFlag.AlignVCenter)
+        grid_layout.addWidget(self.lm_studio_api_token_line_edit, row, 1)
+        row += 1
+
+        self.lm_studio_auto_unload_check_box = SettingsBigCheckBox(
+            key='lm_studio_auto_unload',
+            default=DEFAULT_SETTINGS['lm_studio_auto_unload'],
+            text='Unload LM Studio\'s models before captioning with a '
+                 'built-in model')
+        self.lm_studio_auto_unload_check_box.setToolTip(
+            'Frees the graphics card memory used by LM Studio before a model '
+            'built into TagGUI Plus (such as PixAI Tagger) is loaded. Only '
+            'happens if LM Studio was used for captioning since TagGUI Plus '
+            'was opened.')
+        grid_layout.addWidget(self.lm_studio_auto_unload_check_box, row, 1,
+                              Qt.AlignmentFlag.AlignLeft)
+        row += 1
+
+        self.lm_studio_test_button = QPushButton('Test Connection')
+        self.lm_studio_test_button.setAutoDefault(False)
+        self.lm_studio_test_button.clicked.connect(
+            self.test_lm_studio_connection)
+        grid_layout.addWidget(self.lm_studio_test_button, row, 1,
+                              Qt.AlignmentFlag.AlignLeft)
         row += 1
         
         # Model Visibility - scrollable area on same row as label
@@ -1206,6 +1273,37 @@ class SettingsDialog(QDialog):
         save_hidden_model_ids(list(MODELS))
 
     @Slot()
+    def test_lm_studio_connection(self):
+        client = LmStudioClient(self.lm_studio_server_url_line_edit.text(),
+                                self.lm_studio_api_token_line_edit.text())
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            model_keys = client.list_vision_model_keys()
+            error_message = None
+        except LmStudioError as error:
+            model_keys = []
+            error_message = str(error)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if error_message:
+            QMessageBox.warning(self, 'LM Studio Connection Failed',
+                                error_message)
+        elif model_keys:
+            QMessageBox.information(
+                self, 'LM Studio Connected',
+                f'Connected to LM Studio at {client.server_url}.\n\n'
+                'These image-capable models can be used for captioning:\n'
+                + '\n'.join(f'• {key}' for key in model_keys))
+        else:
+            QMessageBox.information(
+                self, 'LM Studio Connected',
+                f'Connected to LM Studio at {client.server_url}, but it has '
+                'no models that can read images. Download a model with '
+                'vision support in LM Studio (for GGUF models, the vision '
+                'part is a separate "mmproj" file that LM Studio downloads '
+                'with it).')
+        self.lm_studio_test_button.setFocus()
+
     def set_models_directory_path(self):
         models_directory_path = self.settings.value(
             'models_directory_path',

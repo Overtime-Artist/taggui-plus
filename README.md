@@ -854,8 +854,9 @@ Danbooru key above, and is only sent to `gelbooru.com` over HTTPS.
 - **Image Tags pane:** the tag separator character, whether to add a space after
   it, autocomplete on/off, the token limit, and the default batch-reorder
   operation.
-- **Auto-Captioner:** a custom models directory and per-model visibility (hide
-  models you don't use).
+- **Auto-Captioner:** a custom models directory, per-model visibility (hide
+  models you don't use), and the
+  [LM Studio connection](#using-models-from-lm-studio).
 - **Tag Library:** default keep/remove behavior, default category for new tags,
   whether to prompt for a category, and how implications are auto-applied. **Tip:**
   if you'd rather ignore the Tag Library and have an experience closer to the
@@ -945,6 +946,62 @@ TagGUI Plus supports two kinds of models:
 
 > Qwen3-VL requires a recent Transformers version, which the pinned
 > `requirements.txt` already provides.
+
+You can also caption with any image-capable model you run in **LM Studio** —
+see the next section.
+
+### Using models from LM Studio
+
+[LM Studio](https://lmstudio.ai/) (including **LM Studio Bionic**) is a
+separate app that runs downloaded models, including **GGUF** files that
+TagGUI Plus can't load itself. Once its **Local API server** is turned on,
+TagGUI Plus can send each image and your prompt to it and use the answer as
+the caption. Nothing extra needs to be installed in TagGUI Plus.
+
+**Setting it up**
+
+1. In LM Studio, download a model **that can read images** (it is labelled
+   *Vision*). For GGUF models, the image-reading part is a separate
+   `mmproj` file that LM Studio downloads along with the model.
+2. Open LM Studio's **Local API server** page and switch the server **on**.
+   Note the address it shows (usually `http://127.0.0.1:1234`).
+3. In TagGUI Plus, open **`Settings`** and, in the **Auto-Captioner Panel**
+   section:
+   - tick **Use models running in LM Studio's "Local API server"**;
+   - check that **LM Studio server address** matches the address from step 2;
+   - leave **LM Studio API token** empty unless you turned on *Require
+     authentication* in LM Studio (then paste the token here);
+   - click **`Test Connection`**. It lists the image-capable models LM
+     Studio offers, or explains what's wrong.
+4. Close Settings. The **Model** dropdown in the Auto-Captioner pane now starts
+   with entries named **`LM Studio: <model name>`**. The list is refreshed
+   every time you open the dropdown, so models you download later appear too.
+
+**How it behaves**
+
+- You don't need to load the model in LM Studio first; it loads automatically
+  on the first caption (the progress is shown in the Auto-Captioner console).
+  The model's load settings (context length, GPU offload, etc.) are the ones
+  you chose in LM Studio.
+- The **Prompt**, **Start caption with**, **Destination**, **Maximum tokens**,
+  **Use sampling**, **Temperature**, **Top-k**, **Top-p** and **Repetition
+  penalty** settings are sent to LM Studio. Settings that only apply to models
+  TagGUI Plus runs itself (Device, Load in 4-bit, Number of beams, etc.) are
+  hidden. With **Use sampling** off, the temperature sent is 0, giving the
+  most predictable captions.
+- For models that can "think" before answering, thinking is turned **off**, as
+  it would make every caption much slower.
+- Very large images are scaled down to 2048 pixels on their longest side
+  before being sent.
+- **Graphics card memory:** LM Studio and TagGUI Plus share your graphics
+  card, so TagGUI Plus frees its own loaded model before captioning with LM
+  Studio. If the option **Unload LM Studio's models before captioning with a
+  built-in model** is ticked (it is by default), switching back to a built-in
+  model such as PixAI Tagger first unloads LM Studio's models. The **`Unload
+  model`** button also unloads LM Studio's models when an `LM Studio:` model is
+  selected or was used.
+- **Cancelling** stops LM Studio straight away, even partway through a
+  caption.
 
 ### Captioning options
 

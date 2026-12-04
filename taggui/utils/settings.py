@@ -81,6 +81,13 @@ DEFAULT_SETTINGS = {
     # auto-selected; the Add Tag box briefly flashes green instead.
     'disable_new_tag_auto_select': False,
     'models_directory_path': '',
+    # Caption with models running in LM Studio's "Local API server".
+    'lm_studio_enabled': False,
+    # 127.0.0.1 rather than localhost: on Windows, a failed connection to
+    # localhost takes twice as long to give up.
+    'lm_studio_server_url': 'http://127.0.0.1:1234',
+    'lm_studio_api_token': '',
+    'lm_studio_auto_unload': True,
     'image_editor_executable_path': '',
     'caption_destination': 'Tags',
     'caption_destination_by_model': {},
