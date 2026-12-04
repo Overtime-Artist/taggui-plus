@@ -619,8 +619,8 @@ class SettingsDialog(QDialog):
         self.lm_studio_auto_unload_check_box = SettingsBigCheckBox(
             key='lm_studio_auto_unload',
             default=DEFAULT_SETTINGS['lm_studio_auto_unload'],
-            text='Unload LM Studio\'s models before captioning with a '
-                 'built-in model')
+            text='Unload LM Studio\'s models when switching to a built-in '
+                 'model or closing TagGUI Plus')
         grid_layout.addWidget(self.lm_studio_auto_unload_check_box, row, 1,
                               Qt.AlignmentFlag.AlignLeft)
         row += 1

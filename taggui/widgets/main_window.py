@@ -451,7 +451,8 @@ class MainWindow(QMainWindow):
             return
         # Free the graphics card memory LM Studio used for captioning, as
         # closing does for models TagGUI Plus loads itself.
-        if self.auto_captioner.lm_studio_was_used:
+        if (self.auto_captioner.lm_studio_was_used
+                and get_lm_studio_server_settings()['auto_unload']):
             self.auto_captioner.unload_lm_studio_models()
         self._close_wiki_dialogs()
         # When removing app data for an uninstall, skip every save so nothing

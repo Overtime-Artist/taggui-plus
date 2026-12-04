@@ -999,12 +999,14 @@ the caption. Nothing extra needs to be installed in TagGUI Plus.
   before being sent.
 - **Graphics card memory:** LM Studio and TagGUI Plus share your graphics
   card, so TagGUI Plus frees its own loaded model before captioning with LM
-  Studio. If the option **Unload LM Studio's models before captioning with a
-  built-in model** is ticked (it is by default), switching back to a built-in
-  model such as PixAI Tagger first unloads LM Studio's models. The **`Unload
+  Studio. If the option **Unload LM Studio's models when switching to a
+  built-in model or closing TagGUI Plus** is ticked (it is by default),
+  switching back to a built-in model such as PixAI Tagger first unloads LM
+  Studio's models, and so does closing TagGUI Plus. This only happens if TagGUI
+  Plus captioned with LM Studio since it was opened, and it unloads every model
+  loaded in LM Studio, including ones you loaded yourself. The **`Unload
   model`** button also unloads LM Studio's models when an `LM Studio:` model is
-  selected or was used. Closing TagGUI Plus also unloads LM Studio's models if
-  TagGUI Plus captioned with LM Studio since it was opened.
+  selected or was used.
 - **Cancelling** stops LM Studio straight away, even partway through a
   caption.
 
