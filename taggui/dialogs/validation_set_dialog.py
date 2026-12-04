@@ -296,6 +296,9 @@ class ValidationSetDialog(QDialog):
         self.status_label.setWordWrap(True)
         pick_row.addWidget(self.status_label, 1)
         layout.addLayout(pick_row)
+        # Start on Pick Images so the Folder dropdown doesn't react to the
+        # wheel until the user clicks or tabs to it.
+        self.pick_button.setFocus()
 
         coverage_row = QHBoxLayout()
         coverage_row.setSpacing(12)

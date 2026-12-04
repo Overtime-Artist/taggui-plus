@@ -590,6 +590,9 @@ class FindDuplicatesDialog(QDialog):
         self.scan_button.clicked.connect(self.start_scan)
         strictness_row.addWidget(self.scan_button)
         layout.addLayout(strictness_row)
+        # Start on Scan so the Scope dropdown doesn't react to the wheel
+        # until the user clicks or tabs to it.
+        self.scan_button.setFocus()
         self._update_scope_count_label()
         self._update_strictness_label(self.strictness_slider.value())
 
