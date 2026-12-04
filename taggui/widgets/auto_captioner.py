@@ -412,6 +412,7 @@ class CaptionSettingsForm(QVBoxLayout):
                                       self.max_image_tokens_spin_box)
         advanced_settings_form.addRow('', self.max_image_tokens_example_label)
         self.advanced_settings_form_container.hide()
+        self.advanced_settings_shown = False
 
         self.addLayout(basic_settings_form)
         self.addWidget(self.wd_tagger_settings_form_container)
@@ -561,8 +562,7 @@ class CaptionSettingsForm(QVBoxLayout):
             self.load_in_4_bit_container,
             self.remove_tag_separators_container,
             self.horizontal_line,
-            self.toggle_advanced_settings_form_button,
-            self.advanced_settings_form_container
+            self.toggle_advanced_settings_form_button
         ]
         is_wd_tagger_model = get_model_class(model_id) in (WdTagger,
                                                            PixAiTagger)
@@ -570,6 +570,9 @@ class CaptionSettingsForm(QVBoxLayout):
             widget.setVisible(is_wd_tagger_model)
         for widget in non_wd_tagger_widgets:
             widget.setVisible(not is_wd_tagger_model)
+        # Only shown if the user opened them with the toggle button.
+        self.advanced_settings_form_container.setVisible(
+            not is_wd_tagger_model and self.advanced_settings_shown)
         # The Device dropdown applies to every model (including the ONNX
         # taggers), so it stays visible regardless of the selected model.
         self.device_label.setVisible(True)
@@ -632,14 +635,12 @@ class CaptionSettingsForm(QVBoxLayout):
 
     @Slot()
     def toggle_advanced_settings_form(self):
-        if self.advanced_settings_form_container.isHidden():
-            self.advanced_settings_form_container.show()
-            self.toggle_advanced_settings_form_button.setText(
-                'Hide Advanced Settings')
-        else:
-            self.advanced_settings_form_container.hide()
-            self.toggle_advanced_settings_form_button.setText(
-                'Show Advanced Settings')
+        self.advanced_settings_shown = not self.advanced_settings_shown
+        self.advanced_settings_form_container.setVisible(
+            self.advanced_settings_shown)
+        self.toggle_advanced_settings_form_button.setText(
+            'Hide Advanced Settings' if self.advanced_settings_shown
+            else 'Show Advanced Settings')
 
     def get_caption_settings(self) -> dict:
         return {
