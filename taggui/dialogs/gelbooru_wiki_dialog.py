@@ -13,6 +13,7 @@ from dialogs.wiki_dialog_base import (AUTOCOMPLETE_COUNT_SUFFIX_PATTERN,
                                       BaseWikiDialog, display_wiki_title,
                                       join_wiki_namespace,
                                       park_running_threads,
+                                      split_autocomplete_segment,
                                       strip_wiki_search_prefix)
 from models.tag_library_model import TagLibraryModel
 from utils.gelbooru_posts import (AUTOCOMPLETE_TAG_TYPES, FETCH_WORKER_COUNT,
@@ -780,7 +781,9 @@ class GelbooruWikiDialog(OriginalsMixin, BaseWikiDialog):
             if cleaned:
                 self.search_line_edit.setText(cleaned)
                 text = cleaned
-        trimmed = text.strip()
+        head, segment = split_autocomplete_segment(text)
+        self.search_completer.text_head = head
+        trimmed = segment.strip()
         if len(trimmed) < 1:
             self.current_autocomplete_query = ''
             self.autocomplete_display_to_tag = {}

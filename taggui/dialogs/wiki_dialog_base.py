@@ -162,6 +162,8 @@ TAG_GROUP_NORMALIZED_PREFIX = 'tag_group:'
 # Typing this prefix searches the wiki only: a missing page shows "not found"
 # instead of falling back to a posts search.
 WIKI_SEARCH_PREFIX = 'wiki:'
+# A leading "posts:" searches posts; commas separate its tags.
+POSTS_SEARCH_PREFIX = 'posts:'
 # Wiki-only namespaces. These are typed and shown as "help: pixiv" (space after
 # the colon) but looked up as "help:pixiv". They are never post tags, so a
 # missing page doesn't fall back to a posts search.
@@ -204,6 +206,24 @@ def strip_wiki_search_prefix(text: str):
     return False, stripped
 
 
+def split_autocomplete_segment(text: str) -> tuple[str, str]:
+    """Split multi-tag search text into (head, tag being typed).
+
+    Commas separate tags and a leading "posts:" starts a posts search, so only
+    the text after the last of these is looked up: "posts: dog, ca" ->
+    ("posts: dog, ", "ca"). Single-tag text has an empty head.
+    """
+    text = str(text or '')
+    comma_position = text.rfind(',')
+    if comma_position >= 0:
+        cut = comma_position + 1
+    elif text.lstrip().casefold().startswith(POSTS_SEARCH_PREFIX):
+        cut = len(text) - len(text.lstrip()) + len(POSTS_SEARCH_PREFIX)
+    else:
+        return '', text
+    return text[:cut].rstrip() + ' ', text[cut:].lstrip()
+
+
 def completion_filter_text(text: str) -> str:
     """The search-box text as the autocomplete popup should filter on it:
     without a "wiki:" prefix and with namespaces in their display form."""
@@ -221,9 +241,12 @@ class TagNameOnlyCompleter(QCompleter):
         super().__init__(model, parent)
         self.display_to_tag = {}
         self.prev_completion = ''
+        # Earlier tags of a multi-tag search ("posts: dog, "), kept in front
+        # of the chosen suggestion.
+        self.text_head = ''
 
     def setCompletionPrefix(self, prefix: str):
-        prefix = completion_filter_text(prefix)
+        prefix = completion_filter_text(split_autocomplete_segment(prefix)[1])
         self.prev_completion = prefix
         super().setCompletionPrefix(prefix)
 
@@ -233,9 +256,9 @@ class TagNameOnlyCompleter(QCompleter):
         completion = super().pathFromIndex(index)
         tag_name = self.display_to_tag.get(completion, '')
         if tag_name:
-            return display_wiki_title(tag_name)
-        return display_wiki_title(AUTOCOMPLETE_ANY_SUFFIX_PATTERN.sub(
-            '', completion).strip())
+            return self.text_head + display_wiki_title(tag_name)
+        return self.text_head + display_wiki_title(
+            AUTOCOMPLETE_ANY_SUFFIX_PATTERN.sub('', completion).strip())
 
     def insertText(self, completion: str):
         tag_name = self.display_to_tag.get(completion, '')
@@ -508,6 +531,44 @@ class BaseWikiDialog(QDialog):
         # Push buttons would otherwise use Left / Right to move focus.
         for button in self.findChildren(QPushButton):
             button.installEventFilter(self)
+        self._widen_to_fit_footer(footer_layout)
+
+    def _widen_to_fit_footer(self, footer_layout: QHBoxLayout):
+        """Widen the default window so the footer buttons' longest texts
+        ("Already in Selected Images") fit with the user's font size."""
+        longest_texts = {
+            self.add_to_library_button: 'Already in Tag Library',
+            self.add_to_images_button: 'Already in Selected Images',
+            self.add_to_current_image_button: 'Already in Current Image',
+        }
+        saved = [(button, button.text(), button.styleSheet())
+                 for button in longest_texts]
+        # The dialog is reused, so size for grid mode (where the current-image
+        # button is shown) even if it is currently hidden.
+        current_image_hidden = self.add_to_current_image_button.isHidden()
+        self.add_to_current_image_button.setVisible(True)
+        needed_width = 0
+        # The disabled ("Already in ...") style can change button padding.
+        for style in ('', self.get_disabled_button_stylesheet()):
+            for button, text in longest_texts.items():
+                button.setText(text)
+                button.setStyleSheet(style)
+            footer_layout.invalidate()
+            needed_width = max(needed_width,
+                               footer_layout.sizeHint().width())
+        for button, text, style in saved:
+            button.setText(text)
+            button.setStyleSheet(style)
+        self.add_to_current_image_button.setHidden(current_image_hidden)
+        footer_layout.invalidate()
+        margins = self.layout().contentsMargins()
+        needed_width += margins.left() + margins.right()
+        screen = self.screen()
+        if screen is not None:
+            needed_width = min(needed_width,
+                               screen.availableGeometry().width())
+        if needed_width > self.width():
+            self.resize(needed_width, self.height())
 
     def _finish_wiki_init(self, tag: str):
         self.load_tag(tag, add_to_history=True)
@@ -530,6 +591,31 @@ class BaseWikiDialog(QDialog):
         if tag.strip():
             self.search_line_edit.selectAll()
             self._select_all_on_next_silent_set = True
+
+    def show_tag(self, tag: str):
+        """Bring the already-open wiki to the front, looking up ``tag`` when
+        one is given (and it isn't the page already shown)."""
+        if tag.strip() and self.normalize_tag(tag) != self.current_tag():
+            self.load_tag(tag, add_to_history=True)
+            self._select_all_on_next_silent_set = True
+        # Keep the window where the user left it: a dialog not flagged as
+        # moved is re-centred over the main window whenever it is shown.
+        self.setAttribute(Qt.WidgetAttribute.WA_Moved, True)
+        if self.isMinimized():
+            self.showNormal()
+        elif not self.isVisible():
+            self.show()
+        self.raise_()
+        self.activateWindow()
+        self.search_line_edit.setFocus()
+        if tag.strip():
+            self.search_line_edit.selectAll()
+
+    def set_current_image_button_visible(self, visible: bool):
+        """Show "Add to Current Image" only while the main window is in the
+        grouped (grid) view."""
+        self.add_to_current_image_button.setVisible(
+            visible and self.add_to_current_image_callback is not None)
 
     def _apply_loading_bar_theme(self):
         """Colour the loading bar from the active palette (theme-aware)."""
@@ -751,8 +837,8 @@ class BaseWikiDialog(QDialog):
         # reach the Images pane. When every currently selected image already
         # has the tag, disable the button and relabel it -- mirroring the
         # "Already in Tag Library" treatment of the library button. The wiki
-        # dialog is modal, so the image selection cannot change while it is
-        # open, and this state stays accurate until the button is used.
+        # is non-modal, so the host calls this again whenever the selection,
+        # the images' tags or the Tag Library change.
         self.add_to_images_button.setText('Add to Selected Images')
         can_add_to_images = (self.add_to_selected_images_callback is not None
                              and bool(display_tag))
@@ -909,6 +995,13 @@ class BaseWikiDialog(QDialog):
             return False
         self._search_trigger_claimed = True
         QTimer.singleShot(0, self._release_search_trigger)
+        # Enter on a suggestion for a later tag of a multi-tag search only
+        # inserts that tag (see `apply_autocomplete_selection`). Enter fires
+        # returnPressed before the completer's activated, so stop it here.
+        popup = self.search_completer.popup()
+        if (self.search_completer.text_head and popup is not None
+                and popup.isVisible() and popup.currentIndex().isValid()):
+            return False
         return True
 
     def _release_search_trigger(self):
@@ -1069,6 +1162,13 @@ class BaseWikiDialog(QDialog):
     @Slot(str)
     def apply_autocomplete_selection(self, selected_text: str):
         if not selected_text:
+            return
+        if self.search_completer.text_head:
+            # A suggestion for a later tag of a multi-tag search: only insert
+            # it, so the user can keep adding tags and press Enter to search
+            # (`_claim_search_trigger` stops that Enter from searching).
+            self.search_line_edit.setText(selected_text)
+            self.search_line_edit.setFocus()
             return
         selected_tag = self.extract_tag_name_from_search_text(selected_text)
         if not selected_tag:

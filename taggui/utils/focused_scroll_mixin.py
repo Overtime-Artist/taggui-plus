@@ -1,7 +1,7 @@
 from typing import Callable
 
 from PySide6.QtCore import QEvent, QObject, Qt
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QComboBox, QPushButton, QWidget
 
 
 class ClickAwayFocusClearer(QObject):
@@ -88,10 +88,18 @@ class FocusedScrollMixin:
         super().__init__(*args, **kwargs)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.installEventFilter(UnfocusedScrollIgnorer(self))
+        self._suspended_default_buttons: list[QPushButton] = []
 
     def focusInEvent(self, event):
         super().focusInEvent(event)
         _get_click_away_focus_clearer().start(self)
+        if self._opens_on_enter():
+            # Enter opens this dropdown rather than pressing the window's
+            # default button, so don't show that button as the default.
+            for button in self.window().findChildren(QPushButton):
+                if button.isDefault():
+                    button.setDefault(False)
+                    self._suspended_default_buttons.append(button)
 
     def focusOutEvent(self, event):
         super().focusOutEvent(event)
@@ -99,3 +107,24 @@ class FocusedScrollMixin:
         # logically on the widget, so keep watching for click-away.
         if event.reason() != Qt.FocusReason.PopupFocusReason:
             _get_click_away_focus_clearer().stop(self)
+            for button in self._suspended_default_buttons:
+                try:
+                    button.setDefault(True)
+                except RuntimeError:
+                    pass
+            self._suspended_default_buttons.clear()
+
+    def _opens_on_enter(self) -> bool:
+        return isinstance(self, QComboBox) and not self.isEditable()
+
+    def keyPressEvent(self, event):
+        # Enter opens a focused (non-editable) dropdown, like Space/Alt+Down;
+        # once open, the popup handles the arrows and Enter to choose.
+        if (self._opens_on_enter()
+                and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+                and event.modifiers() in (Qt.KeyboardModifier.NoModifier,
+                                          Qt.KeyboardModifier.KeypadModifier)):
+            self.showPopup()
+            event.accept()
+            return
+        super().keyPressEvent(event)
