@@ -1009,6 +1009,11 @@ the caption. Nothing extra needs to be installed in TagGUI Plus.
   selected or was used.
 - **Cancelling** stops LM Studio straight away, even partway through a
   caption.
+- **If LM Studio is closed or stops responding:** captioning stops with a
+  message, and captions already written are kept. If LM Studio was closed,
+  TagGUI Plus stops trying to unload its models, since closing LM Studio
+  already frees them. When closing TagGUI Plus, it waits at most a few seconds
+  for an unresponsive LM Studio.
 
 ### Captioning options
 

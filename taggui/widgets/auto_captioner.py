@@ -20,7 +20,7 @@ from auto_captioning.models.wd_tagger import WdTagger
 from auto_captioning.models.lm_studio import (
     MODEL_ID_PREFIX as LM_STUDIO_MODEL_ID_PREFIX, LmStudioClient,
     LmStudioError, get_server_settings as get_lm_studio_server_settings,
-    is_lm_studio_model_id)
+    is_lm_studio_model_id, is_unreachable_error)
 from auto_captioning.models.pixai_tagger import (PixAiTagger,
                                                  supports_precision_selection)
 from auto_captioning.models_list import MODELS, get_model_class
@@ -142,6 +142,10 @@ class ModelComboBox(FocusedScrollSettingsComboBox):
 
     def showPopup(self):
         self.popup_about_to_show.emit()
+        self.fit_popup_width()
+        super().showPopup()
+
+    def fit_popup_width(self):
         # Widen the list to fit the longest model name (up to the screen's
         # width) so names aren't shortened with "…" in a narrow panel.
         view = self.view()
@@ -156,7 +160,6 @@ class ModelComboBox(FocusedScrollSettingsComboBox):
             needed_width = min(needed_width,
                                screen.availableGeometry().width())
         view.setMinimumWidth(needed_width)
-        super().showPopup()
 
 
 class CaptionSettingsForm(QVBoxLayout):
@@ -493,11 +496,13 @@ class CaptionSettingsForm(QVBoxLayout):
         if model_ids == self.lm_studio_model_ids:
             return
         self.lm_studio_model_ids = model_ids
-        is_popup_open = self.model_combo_box.view().isVisible()
+        view = self.model_combo_box.view()
+        is_popup_open = view.isVisible()
         self.refresh_model_list()
         if is_popup_open:
             # Reopen the list so it is sized for the new items.
             self.model_combo_box.hidePopup()
+            self.model_combo_box.fit_popup_width()
             QComboBox.showPopup(self.model_combo_box)
 
     def get_local_model_paths(self) -> list[str]:
@@ -967,16 +972,22 @@ class AutoCaptioner(QDockWidget):
         if should_unload_lm_studio:
             self.unload_lm_studio_models()
 
-    def unload_lm_studio_models(self):
+    def unload_lm_studio_models(self, timeout: float | None = None):
         server_settings = get_lm_studio_server_settings()
         client = LmStudioClient(server_settings['server_url'],
                                 server_settings['api_token'])
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            unloaded_instance_ids = client.unload_all_models()
+            if timeout is None:
+                unloaded_instance_ids = client.unload_all_models()
+            else:
+                unloaded_instance_ids = client.unload_all_models(timeout)
         except LmStudioError as error:
             self.update_console_text_edit(
                 f'Could not unload the models in LM Studio: {error}')
+            if is_unreachable_error(error):
+                # LM Studio was most likely closed, which frees its memory.
+                self.lm_studio_was_used = False
             return
         finally:
             QApplication.restoreOverrideCursor()

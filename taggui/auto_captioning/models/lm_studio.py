@@ -45,6 +45,14 @@ class LmStudioError(Exception):
     pass
 
 
+def is_unreachable_error(error: LmStudioError) -> bool:
+    """Whether LM Studio could not be reached at all (for example because it
+    was closed), as opposed to answering with an error."""
+    cause = error.__cause__
+    return (isinstance(cause, OSError)
+            and not isinstance(cause, urllib.error.HTTPError))
+
+
 def is_lm_studio_model_id(model_id: str) -> bool:
     return model_id.strip().lower().startswith(MODEL_ID_PREFIX.strip().lower())
 
@@ -149,11 +157,11 @@ class LmStudioClient:
                 keys.append(key)
         return sorted(set(keys), key=str.lower)
 
-    def unload_all_models(self) -> list[str]:
+    def unload_all_models(self, timeout: float = SHORT_TIMEOUT) -> list[str]:
         """Unload every loaded language model and return the unloaded instance
         IDs."""
         unloaded_instance_ids = []
-        for model in self.list_models():
+        for model in self.list_models(timeout):
             if model.get('type', 'llm') != 'llm':
                 continue
             for instance in model.get('loaded_instances') or []:
@@ -161,7 +169,8 @@ class LmStudioClient:
                 if not instance_id:
                     continue
                 self.request_json('POST', '/api/v1/models/unload',
-                                  {'instance_id': instance_id})
+                                  {'instance_id': instance_id},
+                                  timeout=timeout)
                 unloaded_instance_ids.append(instance_id)
         return unloaded_instance_ids
 
@@ -237,13 +246,17 @@ class LmStudioClient:
                 if is_canceled():
                     return None
                 raise LmStudioError(
-                    f'The connection to LM Studio was interrupted: {error}'
+                    f'The connection to LM Studio was interrupted. LM Studio '
+                    f'may have been closed or its "Local API server" '
+                    f'stopped. ({error})'
                 ) from error
             if is_canceled():
                 return None
             if result is None:
-                raise LmStudioError('LM Studio ended the response without a '
-                                    'result.')
+                raise LmStudioError(
+                    'The connection to LM Studio ended before the caption '
+                    'was finished. LM Studio may have been closed or its '
+                    '"Local API server" stopped.')
             return result
         finally:
             finished.set()
@@ -265,6 +278,10 @@ def unload_lm_studio_models_before_local_model(thread_parent) -> None:
         unloaded_instance_ids = client.unload_all_models()
     except LmStudioError as error:
         print(f'Could not unload the models in LM Studio: {error}')
+        if is_unreachable_error(error):
+            # LM Studio was most likely closed, which frees its memory, so
+            # don't keep trying (and waiting) on every later run.
+            thread_parent.lm_studio_was_used = False
         return
     thread_parent.lm_studio_was_used = False
     if unloaded_instance_ids:
