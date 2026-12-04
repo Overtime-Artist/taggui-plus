@@ -1003,7 +1003,8 @@ the caption. Nothing extra needs to be installed in TagGUI Plus.
   built-in model** is ticked (it is by default), switching back to a built-in
   model such as PixAI Tagger first unloads LM Studio's models. The **`Unload
   model`** button also unloads LM Studio's models when an `LM Studio:` model is
-  selected or was used.
+  selected or was used. Closing TagGUI Plus also unloads LM Studio's models if
+  TagGUI Plus captioned with LM Studio since it was opened.
 - **Cancelling** stops LM Studio straight away, even partway through a
   caption.
 
