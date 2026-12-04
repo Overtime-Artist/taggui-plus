@@ -585,10 +585,6 @@ class SettingsDialog(QDialog):
             key='lm_studio_enabled',
             default=DEFAULT_SETTINGS['lm_studio_enabled'],
             text='Use models running in LM Studio\'s "Local API server"')
-        self.lm_studio_enabled_check_box.setToolTip(
-            'Adds the image-capable models available in LM Studio (including '
-            'LM Studio Bionic) to the Model dropdown of the Auto-Captioner. '
-            'LM Studio must be open with its "Local API server" turned on.')
         grid_layout.addWidget(QLabel('LM Studio'), row, 0,
                               Qt.AlignmentFlag.AlignRight
                               | Qt.AlignmentFlag.AlignVCenter)
@@ -601,9 +597,6 @@ class SettingsDialog(QDialog):
             default=DEFAULT_SETTINGS['lm_studio_server_url'])
         self.lm_studio_server_url_line_edit.setPlaceholderText(
             DEFAULT_SETTINGS['lm_studio_server_url'])
-        self.lm_studio_server_url_line_edit.setToolTip(
-            'The address shown on LM Studio\'s Local API server page '
-            '(usually http://127.0.0.1:1234).')
         grid_layout.addWidget(QLabel('LM Studio server address'), row, 0,
                               Qt.AlignmentFlag.AlignRight
                               | Qt.AlignmentFlag.AlignVCenter)
@@ -628,11 +621,6 @@ class SettingsDialog(QDialog):
             default=DEFAULT_SETTINGS['lm_studio_auto_unload'],
             text='Unload LM Studio\'s models before captioning with a '
                  'built-in model')
-        self.lm_studio_auto_unload_check_box.setToolTip(
-            'Frees the graphics card memory used by LM Studio before a model '
-            'built into TagGUI Plus (such as PixAI Tagger) is loaded. Only '
-            'happens if LM Studio was used for captioning since TagGUI Plus '
-            'was opened.')
         grid_layout.addWidget(self.lm_studio_auto_unload_check_box, row, 1,
                               Qt.AlignmentFlag.AlignLeft)
         row += 1

@@ -134,14 +134,6 @@ def _validate_caption_destination_by_model(value):
     return cleaned
 
 
-def _validate_lm_studio_system_prompt_by_model(value):
-    if not isinstance(value, dict):
-        return _INVALID
-    return {model_id: prompt for model_id, prompt in value.items()
-            if isinstance(model_id, str) and isinstance(prompt, str)
-            and prompt}
-
-
 # Validators for each importable key in ``general_preferences``. Keys not
 # listed here are ignored on import so that unknown/arbitrary keys from a
 # tampered or future file cannot pollute QSettings. ``hidden_model_ids`` is
@@ -213,8 +205,7 @@ _AUTO_CAPTIONER_VALIDATORS = {
     'caption_destination':
         _make_choice_validator(member.value for member in CaptionDestination),
     'caption_destination_by_model': _validate_caption_destination_by_model,
-    'lm_studio_system_prompt_by_model':
-        _validate_lm_studio_system_prompt_by_model,
+    'lm_studio_ignore_system_prompt': _validate_bool,
     'natural_language_position':
         _make_choice_validator(
             member.value for member in NaturalLanguagePosition),
@@ -269,8 +260,8 @@ AUTO_CAPTIONER_DEFAULTS = {
     'caption_destination': DEFAULT_SETTINGS['caption_destination'],
     'caption_destination_by_model':
         DEFAULT_SETTINGS['caption_destination_by_model'],
-    'lm_studio_system_prompt_by_model':
-        DEFAULT_SETTINGS['lm_studio_system_prompt_by_model'],
+    'lm_studio_ignore_system_prompt':
+        DEFAULT_SETTINGS['lm_studio_ignore_system_prompt'],
     'natural_language_position':
         DEFAULT_SETTINGS['natural_language_position'],
     'load_in_4_bit': True,
@@ -376,7 +367,7 @@ EXPORT_CATEGORIES = {
         'keys': [
             'prompt', 'caption_start', 'caption_position',
             'caption_destination', 'caption_destination_by_model',
-            'lm_studio_system_prompt_by_model',
+            'lm_studio_ignore_system_prompt',
             'natural_language_position', 'load_in_4_bit',
             'remove_tag_separators', 'wd_tagger_show_probabilities',
             'wd_tagger_min_probability', 'wd_tagger_max_tags',

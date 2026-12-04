@@ -91,9 +91,7 @@ DEFAULT_SETTINGS = {
     'image_editor_executable_path': '',
     'caption_destination': 'Tags',
     'caption_destination_by_model': {},
-    # System prompt per LM Studio model id. Empty or missing means LM Studio's
-    # own system prompt for that model is used.
-    'lm_studio_system_prompt_by_model': {},
+    'lm_studio_ignore_system_prompt': False,
     'natural_language_position': 'Overwrite current text',
     'tag_library_tags': [],
     'tag_library_categories': [],

@@ -162,12 +162,6 @@ class CaptionSettingsForm(QVBoxLayout):
         self.model_combo_box.addItems(visible_models)
         self.prompt_text_edit = SettingsPlainTextEdit(key='prompt')
         set_text_edit_height(self.prompt_text_edit, 4)
-        # Only shown for LM Studio models; saved per model.
-        self.system_prompt_text_edit = QPlainTextEdit()
-        self.system_prompt_text_edit.setPlaceholderText(
-            'Leave empty to use the system prompt set for this model in '
-            'LM Studio')
-        set_text_edit_height(self.system_prompt_text_edit, 3)
         self.caption_start_line_edit = SettingsLineEdit(key='caption_start')
         self.caption_start_line_edit.setClearButtonEnabled(True)
         self.caption_destination_combo_box = FocusedScrollSettingsComboBox(
@@ -206,12 +200,23 @@ class CaptionSettingsForm(QVBoxLayout):
         remove_tag_separators_layout.addWidget(remove_tag_separators_label)
         remove_tag_separators_layout.addWidget(
             self.remove_tag_separators_check_box)
+        # Only shown for LM Studio models.
+        self.ignore_system_prompt_container = QWidget()
+        ignore_system_prompt_layout = QHBoxLayout(
+            self.ignore_system_prompt_container)
+        ignore_system_prompt_layout.setAlignment(Qt.AlignmentFlag.AlignLeft)
+        ignore_system_prompt_layout.setContentsMargins(0, 0, 0, 0)
+        self.ignore_system_prompt_check_box = SettingsBigCheckBox(
+            key='lm_studio_ignore_system_prompt',
+            default=DEFAULT_SETTINGS['lm_studio_ignore_system_prompt'])
+        ignore_system_prompt_layout.addWidget(
+            QLabel("Ignore LM Studio's system prompt"))
+        ignore_system_prompt_layout.addWidget(
+            self.ignore_system_prompt_check_box)
         basic_settings_form.addRow('Model', self.model_combo_box)
-        self.system_prompt_label = QLabel('System prompt')
-        basic_settings_form.addRow(self.system_prompt_label,
-                                   self.system_prompt_text_edit)
         self.prompt_label = QLabel('Prompt')
         basic_settings_form.addRow(self.prompt_label, self.prompt_text_edit)
+        basic_settings_form.addRow(self.ignore_system_prompt_container)
         self.caption_start_label = QLabel('Start caption with')
         basic_settings_form.addRow(self.caption_start_label,
                                    self.caption_start_line_edit)
@@ -377,10 +382,6 @@ class CaptionSettingsForm(QVBoxLayout):
             self.show_settings_for_model)
         self.model_combo_box.currentTextChanged.connect(
             self.load_caption_destination_for_model)
-        self.model_combo_box.currentTextChanged.connect(
-            self.load_system_prompt_for_model)
-        self.system_prompt_text_edit.textChanged.connect(
-            self.save_system_prompt_for_current_model)
         self.caption_destination_combo_box.currentTextChanged.connect(
             self.save_caption_destination_for_current_model)
         self.caption_destination_combo_box.currentTextChanged.connect(
@@ -408,7 +409,6 @@ class CaptionSettingsForm(QVBoxLayout):
     def initialize_visibility(self):
         self.show_settings_for_model(self.model_combo_box.currentText())
         self.load_caption_destination_for_model(self.model_combo_box.currentText())
-        self.load_system_prompt_for_model(self.model_combo_box.currentText())
         self.update_caption_destination_settings(
             self.caption_destination_combo_box.currentText())
         self.set_load_in_4_bit_visibility(self.device_combo_box.currentText())
@@ -546,8 +546,7 @@ class CaptionSettingsForm(QVBoxLayout):
         # LM Studio runs the model itself, so settings that control how
         # TagGUI Plus loads or runs a model don't apply.
         is_lm_studio_model = is_lm_studio_model_id(model_id)
-        self.system_prompt_label.setVisible(is_lm_studio_model)
-        self.system_prompt_text_edit.setVisible(is_lm_studio_model)
+        self.ignore_system_prompt_container.setVisible(is_lm_studio_model)
         self.device_label.setVisible(not is_lm_studio_model)
         self.device_combo_box.setVisible(not is_lm_studio_model)
         for row in (self.bad_forced_words_form, self.bad_forced_words_line,
@@ -601,7 +600,8 @@ class CaptionSettingsForm(QVBoxLayout):
         return {
             'model_id': self.model_combo_box.currentText(),
             'prompt': self.prompt_text_edit.toPlainText(),
-            'system_prompt': self.system_prompt_text_edit.toPlainText(),
+            'ignore_system_prompt':
+                self.ignore_system_prompt_check_box.isChecked(),
             'caption_start': self.caption_start_line_edit.text(),
             'caption_destination':
                 self.caption_destination_combo_box.currentText(),
@@ -701,37 +701,6 @@ class CaptionSettingsForm(QVBoxLayout):
         self.caption_destination_combo_box.blockSignals(False)
         self.settings.setValue('caption_destination', caption_destination)
         self.update_caption_destination_settings(caption_destination)
-
-    def get_system_prompt_by_model(self) -> dict[str, str]:
-        raw_mapping = self.settings.value(
-            'lm_studio_system_prompt_by_model',
-            defaultValue=DEFAULT_SETTINGS['lm_studio_system_prompt_by_model'])
-        if not isinstance(raw_mapping, dict):
-            return {}
-        return {str(model_id): str(prompt)
-                for model_id, prompt in raw_mapping.items() if prompt}
-
-    @Slot()
-    def save_system_prompt_for_current_model(self):
-        model_id = self.model_combo_box.currentText().strip()
-        if not is_lm_studio_model_id(model_id):
-            return
-        system_prompt_by_model = self.get_system_prompt_by_model()
-        system_prompt = self.system_prompt_text_edit.toPlainText()
-        if system_prompt.strip():
-            system_prompt_by_model[model_id] = system_prompt
-        else:
-            system_prompt_by_model.pop(model_id, None)
-        self.settings.setValue('lm_studio_system_prompt_by_model',
-                               system_prompt_by_model)
-
-    @Slot(str)
-    def load_system_prompt_for_model(self, model_id: str):
-        system_prompt = self.get_system_prompt_by_model().get(
-            model_id.strip(), '')
-        self.system_prompt_text_edit.blockSignals(True)
-        self.system_prompt_text_edit.setPlainText(system_prompt)
-        self.system_prompt_text_edit.blockSignals(False)
 
 
 @Slot()
