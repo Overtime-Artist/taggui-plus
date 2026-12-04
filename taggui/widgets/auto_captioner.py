@@ -3,7 +3,8 @@ import sys
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QModelIndex, QPoint, Qt, QTimer, Signal, Slot
+from PySide6.QtCore import (QModelIndex, QPoint, QSize, Qt, QTimer, Signal,
+                            Slot)
 from PySide6.QtGui import (QColor, QFontMetrics, QSyntaxHighlighter,
                            QTextCharFormat, QTextCursor)
 from PySide6.QtWidgets import (QApplication, QComboBox, QDockWidget,
@@ -110,6 +111,30 @@ class HorizontalLine(QFrame):
         self.setFrameShadow(QFrame.Shadow.Raised)
 
 
+class WrappingLabel(QLabel):
+    """A label that stays on one line when there is room and wraps instead
+    of widening its panel when there isn't. (A plain word-wrapped `QLabel`
+    asks for a narrower width than one line needs, so it wraps or gets cut
+    off even when there is room.)"""
+
+    def __init__(self, text: str):
+        super().__init__(text)
+        self.setWordWrap(True)
+
+    def sizeHint(self) -> QSize:
+        margins = self.contentsMargins()
+        width = (self.fontMetrics().horizontalAdvance(self.text())
+                 + margins.left() + margins.right() + 2 * self.margin())
+        return QSize(width, self.heightForWidth(width))
+
+    def minimumSizeHint(self) -> QSize:
+        longest_word_width = max(
+            self.fontMetrics().horizontalAdvance(word)
+            for word in self.text().split())
+        return QSize(longest_word_width,
+                     self.heightForWidth(longest_word_width))
+
+
 class ModelComboBox(FocusedScrollSettingsComboBox):
     """The Model dropdown. Announces when its list is about to open so the
     models available in LM Studio can be refreshed."""
@@ -117,6 +142,20 @@ class ModelComboBox(FocusedScrollSettingsComboBox):
 
     def showPopup(self):
         self.popup_about_to_show.emit()
+        # Widen the list to fit the longest model name (up to the screen's
+        # width) so names aren't shortened with "…" in a narrow panel.
+        view = self.view()
+        font_metrics = view.fontMetrics()
+        longest_text_width = max(
+            (font_metrics.horizontalAdvance(self.itemText(index))
+             for index in range(self.count())), default=0)
+        needed_width = (longest_text_width + 2 * view.frameWidth()
+                        + view.verticalScrollBar().sizeHint().width() + 16)
+        screen = self.screen()
+        if screen is not None:
+            needed_width = min(needed_width,
+                               screen.availableGeometry().width())
+        view.setMinimumWidth(needed_width)
         super().showPopup()
 
 
@@ -209,8 +248,9 @@ class CaptionSettingsForm(QVBoxLayout):
         self.ignore_system_prompt_check_box = SettingsBigCheckBox(
             key='lm_studio_ignore_system_prompt',
             default=DEFAULT_SETTINGS['lm_studio_ignore_system_prompt'])
-        ignore_system_prompt_layout.addWidget(
-            QLabel("Ignore LM Studio's system prompt"))
+        ignore_system_prompt_label = WrappingLabel(
+            "Ignore LM Studio's system prompt")
+        ignore_system_prompt_layout.addWidget(ignore_system_prompt_label)
         ignore_system_prompt_layout.addWidget(
             self.ignore_system_prompt_check_box)
         basic_settings_form.addRow('Model', self.model_combo_box)

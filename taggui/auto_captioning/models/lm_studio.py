@@ -104,9 +104,8 @@ class LmStudioClient:
         if isinstance(error, urllib.error.HTTPError):
             if error.code in (401, 403):
                 return (f'LM Studio at {self.server_url} refused the request '
-                        f'(HTTP {error.code}). If "Require authentication" is '
-                        f'turned on in LM Studio, enter its API token in '
-                        f'TagGUI Plus\'s settings.')
+                        f'(HTTP {error.code}). If LM Studio requires an API '
+                        f'token, enter it in TagGUI Plus\'s settings.')
             detail = ''
             try:
                 body = json.loads(error.read().decode('utf-8'))

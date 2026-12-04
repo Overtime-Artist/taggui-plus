@@ -969,8 +969,8 @@ the caption. Nothing extra needs to be installed in TagGUI Plus.
    section:
    - tick **Use models running in LM Studio's "Local API server"**;
    - check that **LM Studio server address** matches the address from step 2;
-   - leave **LM Studio API token** empty unless you turned on *Require
-     authentication* in LM Studio (then paste the token here);
+   - leave **LM Studio API token** empty unless LM Studio's server is set to
+     require an API token (then paste the token here);
    - click **`Test Connection`**. It lists the image-capable models LM
      Studio offers, or explains what's wrong.
 4. Close Settings. The **Model** dropdown in the Auto-Captioner pane now starts
@@ -999,8 +999,8 @@ the caption. Nothing extra needs to be installed in TagGUI Plus.
   before being sent.
 - **Graphics card memory:** LM Studio and TagGUI Plus share your graphics
   card, so TagGUI Plus frees its own loaded model before captioning with LM
-  Studio. If the option **Unload LM Studio's models when switching to a
-  built-in model or closing TagGUI Plus** is ticked (it is by default),
+  Studio. If the option **Unload LM Studio's models when no longer needed** is
+  ticked (it is by default),
   switching back to a built-in model such as PixAI Tagger first unloads LM
   Studio's models, and so does closing TagGUI Plus. This only happens if TagGUI
   Plus captioned with LM Studio since it was opened, and it unloads every model

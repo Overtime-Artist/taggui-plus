@@ -609,7 +609,7 @@ class SettingsDialog(QDialog):
         self.lm_studio_api_token_line_edit.setEchoMode(
             QLineEdit.EchoMode.Password)
         self.lm_studio_api_token_line_edit.setPlaceholderText(
-            'Only needed if "Require authentication" is on in LM Studio')
+            'Only needed if LM Studio requires an API token')
         grid_layout.addWidget(QLabel('LM Studio API token'), row, 0,
                               Qt.AlignmentFlag.AlignRight
                               | Qt.AlignmentFlag.AlignVCenter)
@@ -619,8 +619,7 @@ class SettingsDialog(QDialog):
         self.lm_studio_auto_unload_check_box = SettingsBigCheckBox(
             key='lm_studio_auto_unload',
             default=DEFAULT_SETTINGS['lm_studio_auto_unload'],
-            text='Unload LM Studio\'s models when switching to a built-in '
-                 'model or closing TagGUI Plus')
+            text='Unload LM Studio\'s models when no longer needed')
         grid_layout.addWidget(self.lm_studio_auto_unload_check_box, row, 1,
                               Qt.AlignmentFlag.AlignLeft)
         row += 1
