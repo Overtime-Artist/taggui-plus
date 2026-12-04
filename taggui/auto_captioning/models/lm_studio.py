@@ -291,6 +291,8 @@ class LmStudioModel(AutoCaptioningModel):
         self.client = LmStudioClient(server_settings['server_url'],
                                      server_settings['api_token'])
         self.reasoning_setting: str | None = None
+        # Empty means LM Studio uses the system prompt set for the model there.
+        self.system_prompt = caption_settings.get('system_prompt', '').strip()
 
     def get_device_warning(self) -> str | None:
         return None
@@ -385,6 +387,8 @@ class LmStudioModel(AutoCaptioningModel):
             payload['temperature'] = 0
         if self.reasoning_setting:
             payload['reasoning'] = self.reasoning_setting
+        if self.system_prompt:
+            payload['system_prompt'] = self.system_prompt
         return payload
 
     def on_stream_event(self, event_type: str, data: dict):

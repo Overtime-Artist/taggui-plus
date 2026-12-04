@@ -983,6 +983,10 @@ the caption. Nothing extra needs to be installed in TagGUI Plus.
   on the first caption (the progress is shown in the Auto-Captioner console).
   The model's load settings (context length, GPU offload, etc.) are the ones
   you chose in LM Studio.
+- **System prompt:** LM Studio models get an extra **System prompt** box
+  (saved separately for each model). Leave it empty to use the system prompt
+  you set for that model in LM Studio; anything you type here replaces it for
+  captioning.
 - The **Prompt**, **Start caption with**, **Destination**, **Maximum tokens**,
   **Use sampling**, **Temperature**, **Top-k**, **Top-p** and **Repetition
   penalty** settings are sent to LM Studio. Settings that only apply to models
