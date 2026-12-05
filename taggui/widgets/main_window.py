@@ -144,6 +144,11 @@ class MainWindow(QMainWindow):
         # Tracks an in-flight background refresh (RefreshScanner) so re-focusing
         # the window repeatedly does not start overlapping scans.
         self._refresh_scanner = None
+        # Another refresh was asked for while one was running: run it next.
+        self._refresh_follow_up_requested = False
+        # The app itself changed files while a scan was running, so that
+        # scan may have seen them half-moved: discard its result.
+        self._refresh_result_outdated = False
         image_list_image_width = self.settings.value(
             'image_list_image_width',
             defaultValue=DEFAULT_SETTINGS['image_list_image_width'], type=int)
@@ -1281,6 +1286,12 @@ class MainWindow(QMainWindow):
     def reload_directory(self):
         if self.directory_path is None or not self.directory_path.exists():
             return
+        # Called after the app moved or copied files. A scan started before
+        # (e.g. when a confirmation box closed) may have caught the files
+        # half-moved, such as an image without its caption, which would
+        # wrongly drop tags from All Tags.
+        if self._refresh_scanner is not None:
+            self._refresh_result_outdated = True
         self.refresh_changed_image_files()
 
     @Slot()
@@ -1290,9 +1301,10 @@ class MainWindow(QMainWindow):
         # UI never freezes on re-focus, even for very large directories.
         if self.directory_path is None or not self.directory_path.exists():
             return
-        # A scan is already running: skip so rapid focus changes don't pile up.
-        # Any changes it misses are picked up on the next re-focus.
+        # A scan is already running: run (at most) one more once it finishes,
+        # so rapid focus changes don't pile up but no change is missed.
         if self._refresh_scanner is not None:
+            self._refresh_follow_up_requested = True
             return
         snapshot = {
             image.path: (image.file_modified_time_ns,
@@ -1310,6 +1322,17 @@ class MainWindow(QMainWindow):
     @Slot(object)
     def on_refresh_complete(self, result):
         self._refresh_scanner = None
+        result_outdated = self._refresh_result_outdated
+        follow_up_requested = self._refresh_follow_up_requested
+        self._refresh_result_outdated = False
+        self._refresh_follow_up_requested = False
+        if result_outdated:
+            self.refresh_changed_image_files()
+            return
+        if follow_up_requested:
+            # Start it after applying this result, so it compares against the
+            # updated images.
+            QTimer.singleShot(0, self.refresh_changed_image_files)
         # Discard the result if the user switched directories while scanning.
         if result is None or result.directory_path != self.directory_path:
             return
