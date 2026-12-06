@@ -986,16 +986,13 @@ class AutoCaptioner(QDockWidget):
         if should_unload_lm_studio:
             self.unload_lm_studio_models()
 
-    def unload_lm_studio_models(self, timeout: float | None = None):
+    def unload_lm_studio_models(self):
         server_settings = get_lm_studio_server_settings()
         client = LmStudioClient(server_settings['server_url'],
                                 server_settings['api_token'])
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            if timeout is None:
-                unloaded_instance_ids = client.unload_all_models()
-            else:
-                unloaded_instance_ids = client.unload_all_models(timeout)
+            unloaded_instance_ids = client.unload_all_models()
         except LmStudioError as error:
             self.update_console_text_edit(
                 f'Could not unload the models in LM Studio: {error}')
@@ -1012,6 +1009,24 @@ class AutoCaptioner(QDockWidget):
         else:
             self.update_console_text_edit(
                 'LM Studio has no models loaded.')
+
+    def unload_lm_studio_models_in_background(self):
+        """Unload LM Studio's models without blocking, for when the app
+        closes. The thread isn't a daemon, so the process stays alive (with
+        no window) until LM Studio has answered or the request timed out."""
+        server_settings = get_lm_studio_server_settings()
+        client = LmStudioClient(server_settings['server_url'],
+                                server_settings['api_token'])
+
+        def unload():
+            try:
+                client.unload_all_models()
+            except LmStudioError:
+                pass
+
+        self.lm_studio_was_used = False
+        threading.Thread(target=unload, name='lm-studio-unload',
+                         daemon=False).start()
 
     @Slot(str)
     def update_console_text_edit(self, text: str):
