@@ -126,11 +126,54 @@ def set_site_credentials(site: str, login: str, api_key: str):
         _cache[site] = (login, api_key)
 
 
+def get_site_secret(site: str):
+    """Return the single secret (e.g. an API token with no user name) saved
+    for ``site``, or ``None`` if none saved."""
+    cache_key = ('secret', site)
+    with _lock:
+        if cache_key in _cache:
+            return _cache[cache_key]
+    secret = None
+    backend = _backend()
+    if backend is not None:
+        try:
+            stored = backend.get_password(SERVICE_NAME, site)
+        except Exception:
+            stored = None
+        if stored:
+            try:
+                secret = str(json.loads(stored).get('secret') or '').strip()
+            except Exception:
+                secret = ''
+            secret = secret or None
+    with _lock:
+        _cache[cache_key] = secret
+    return secret
+
+
+def set_site_secret(site: str, secret: str):
+    """Save a single secret. Raises ``RuntimeError`` if the store is
+    unavailable or the write fails."""
+    secret = (secret or '').strip()
+    if not secret:
+        raise ValueError('The value to save is empty.')
+    backend = _backend()
+    if backend is None:
+        raise RuntimeError('No secure password store is available.')
+    try:
+        backend.set_password(SERVICE_NAME, site, json.dumps({'secret': secret}))
+    except Exception as exception:
+        raise RuntimeError(str(exception)) from exception
+    with _lock:
+        _cache[('secret', site)] = secret
+
+
 def delete_site_credentials(site: str) -> bool:
-    """Delete the saved credentials. Returns True if nothing is left stored
-    (including when nothing was saved), False if deletion failed."""
+    """Delete the saved credentials or secret. Returns True if nothing is left
+    stored (including when nothing was saved), False if deletion failed."""
     with _lock:
         _cache.pop(site, None)
+        _cache.pop(('secret', site), None)
     backend = _backend()
     if backend is None:
         return True

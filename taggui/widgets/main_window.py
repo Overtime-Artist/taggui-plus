@@ -44,6 +44,8 @@ from utils.enums import (CaptionDestination, ImageListSortBy, SortOrder,
 from utils.image import Image
 from utils.key_press_forwarder import KeyPressForwarder
 from utils.completion_store import get_completion_store
+from auto_captioning.models.lm_studio import (
+    get_server_settings as get_lm_studio_server_settings)
 from utils.settings import (DEFAULT_SETTINGS, get_settings, get_tag_separator,
                             get_hidden_model_ids, migrate_settings)
 from utils.settings_widgets import FocusedScrollComboBox
@@ -142,6 +144,11 @@ class MainWindow(QMainWindow):
         # Tracks an in-flight background refresh (RefreshScanner) so re-focusing
         # the window repeatedly does not start overlapping scans.
         self._refresh_scanner = None
+        # Another refresh was asked for while one was running: run it next.
+        self._refresh_follow_up_requested = False
+        # The app itself changed files while a scan was running, so that
+        # scan may have seen them half-moved: discard its result.
+        self._refresh_result_outdated = False
         image_list_image_width = self.settings.value(
             'image_list_image_width',
             defaultValue=DEFAULT_SETTINGS['image_list_image_width'], type=int)
@@ -447,6 +454,12 @@ class MainWindow(QMainWindow):
                 self.auto_captioner.update_console_text_edit(
                     'TagGUI Plus will close as soon as captioning stops.')
             return
+        # Free the graphics card memory LM Studio used for captioning, as
+        # closing does for models TagGUI Plus loads itself. This runs in the
+        # background so the window closes at once.
+        if (self.auto_captioner.lm_studio_was_used
+                and get_lm_studio_server_settings()['auto_unload']):
+            self.auto_captioner.unload_lm_studio_models_in_background()
         self._close_wiki_dialogs()
         # When removing app data for an uninstall, skip every save so nothing
         # that was just deleted (settings, completion store, etc.) is recreated.
@@ -1273,6 +1286,12 @@ class MainWindow(QMainWindow):
     def reload_directory(self):
         if self.directory_path is None or not self.directory_path.exists():
             return
+        # Called after the app moved or copied files. A scan started before
+        # (e.g. when a confirmation box closed) may have caught the files
+        # half-moved, such as an image without its caption, which would
+        # wrongly drop tags from All Tags.
+        if self._refresh_scanner is not None:
+            self._refresh_result_outdated = True
         self.refresh_changed_image_files()
 
     @Slot()
@@ -1282,9 +1301,10 @@ class MainWindow(QMainWindow):
         # UI never freezes on re-focus, even for very large directories.
         if self.directory_path is None or not self.directory_path.exists():
             return
-        # A scan is already running: skip so rapid focus changes don't pile up.
-        # Any changes it misses are picked up on the next re-focus.
+        # A scan is already running: run (at most) one more once it finishes,
+        # so rapid focus changes don't pile up but no change is missed.
         if self._refresh_scanner is not None:
+            self._refresh_follow_up_requested = True
             return
         snapshot = {
             image.path: (image.file_modified_time_ns,
@@ -1302,6 +1322,17 @@ class MainWindow(QMainWindow):
     @Slot(object)
     def on_refresh_complete(self, result):
         self._refresh_scanner = None
+        result_outdated = self._refresh_result_outdated
+        follow_up_requested = self._refresh_follow_up_requested
+        self._refresh_result_outdated = False
+        self._refresh_follow_up_requested = False
+        if result_outdated:
+            self.refresh_changed_image_files()
+            return
+        if follow_up_requested:
+            # Start it after applying this result, so it compares against the
+            # updated images.
+            QTimer.singleShot(0, self.refresh_changed_image_files)
         # Discard the result if the user switched directories while scanning.
         if result is None or result.directory_path != self.directory_path:
             return
@@ -1375,6 +1406,7 @@ class MainWindow(QMainWindow):
             'models_directory_path',
             defaultValue=DEFAULT_SETTINGS['models_directory_path'], type=str)
         old_hidden_models = get_hidden_model_ids()
+        old_lm_studio_settings = get_lm_studio_server_settings()
         self.apply_dialog_title_bar_theme(settings_dialog)
         settings_dialog.exec()
         # If the user removed app data, the app is quitting; don't read the
@@ -1389,7 +1421,11 @@ class MainWindow(QMainWindow):
         new_models_directory = self.settings.value(
             'models_directory_path',
             defaultValue=DEFAULT_SETTINGS['models_directory_path'], type=str)
-        if (new_models_directory != old_models_directory
+        if get_lm_studio_server_settings() != old_lm_studio_settings:
+            # Also refreshes the model dropdown once the server answers.
+            self.auto_captioner.caption_settings_form.fetch_lm_studio_models(
+                clear_first=True)
+        elif (new_models_directory != old_models_directory
                 or get_hidden_model_ids() != old_hidden_models):
             self.auto_captioner.caption_settings_form.refresh_model_list()
 

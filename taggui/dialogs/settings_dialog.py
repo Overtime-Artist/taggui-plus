@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QGridLayout, 
 
 from models.tag_library_model import TagLibraryModel
 from auto_captioning.models_list import MODELS
+from auto_captioning.models.lm_studio import LmStudioClient, LmStudioError
 from dialogs.remove_app_data_dialog import RemoveAppDataDialog
 from dialogs.wiki_dialog_base import park_running_threads
 from utils import credentials
@@ -21,6 +22,9 @@ from utils.gelbooru_session import (
     reset_api_key_state as reset_gelbooru_api_key_state,
     verify_api_key as verify_gelbooru_api_key)
 from utils.enums import ThemeMode
+from utils.lm_studio_token import (get_saved_token as get_saved_lm_studio_token,
+                                   remove_token as remove_lm_studio_token,
+                                   save_token as save_lm_studio_token)
 from utils.settings_export_import import (EXPORT_CATEGORIES,
                                           backup_all_settings)
 from utils.settings import (DEFAULT_SETTINGS, REORDER_OPTIONS, get_settings,
@@ -576,6 +580,85 @@ class SettingsDialog(QDialog):
         grid_layout.addWidget(QLabel('Models directory'), row, 0,
                               Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
         grid_layout.addLayout(models_dir_layout, row, 1)
+        row += 1
+
+        # LM Studio. Applied without a restart: the main window refreshes the
+        # auto-captioner model dropdown on dialog close if these changed.
+        self.lm_studio_enabled_check_box = SettingsBigCheckBox(
+            key='lm_studio_enabled',
+            default=DEFAULT_SETTINGS['lm_studio_enabled'],
+            text='Use models running in LM Studio\'s "Local API server"')
+        grid_layout.addWidget(QLabel('LM Studio'), row, 0,
+                              Qt.AlignmentFlag.AlignRight
+                              | Qt.AlignmentFlag.AlignVCenter)
+        grid_layout.addWidget(self.lm_studio_enabled_check_box, row, 1,
+                              Qt.AlignmentFlag.AlignLeft)
+        row += 1
+
+        self.lm_studio_server_url_line_edit = SettingsLineEdit(
+            key='lm_studio_server_url',
+            default=DEFAULT_SETTINGS['lm_studio_server_url'])
+        self.lm_studio_server_url_line_edit.setPlaceholderText(
+            DEFAULT_SETTINGS['lm_studio_server_url'])
+        grid_layout.addWidget(QLabel('LM Studio server address'), row, 0,
+                              Qt.AlignmentFlag.AlignRight
+                              | Qt.AlignmentFlag.AlignVCenter)
+        grid_layout.addWidget(self.lm_studio_server_url_line_edit, row, 1)
+        row += 1
+
+        # Kept in the OS password store like the wiki API keys (never in
+        # QSettings). The saved token is never shown again or put back into
+        # the field.
+        self.lm_studio_api_token_line_edit = QLineEdit()
+        self.lm_studio_api_token_line_edit.setEchoMode(
+            QLineEdit.EchoMode.Password)
+        self.lm_studio_api_token_line_edit.setInputMethodHints(
+            Qt.InputMethodHint.ImhHiddenText
+            | Qt.InputMethodHint.ImhSensitiveData
+            | Qt.InputMethodHint.ImhNoPredictiveText)
+        self.lm_studio_api_token_line_edit.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.NoContextMenu)
+        grid_layout.addWidget(QLabel('LM Studio API token'), row, 0,
+                              Qt.AlignmentFlag.AlignRight
+                              | Qt.AlignmentFlag.AlignVCenter)
+        grid_layout.addWidget(self.lm_studio_api_token_line_edit, row, 1)
+        row += 1
+
+        self.lm_studio_token_save_button = QPushButton('Save Token')
+        self.lm_studio_token_save_button.setAutoDefault(False)
+        self.lm_studio_token_save_button.clicked.connect(
+            self._save_lm_studio_token)
+        self.lm_studio_token_remove_button = QPushButton('Remove Token')
+        self.lm_studio_token_remove_button.setAutoDefault(False)
+        self.lm_studio_token_remove_button.clicked.connect(
+            self._remove_lm_studio_token)
+        token_buttons_layout = QHBoxLayout()
+        token_buttons_layout.addWidget(self.lm_studio_token_save_button)
+        token_buttons_layout.addWidget(self.lm_studio_token_remove_button)
+        token_buttons_layout.addStretch()
+        grid_layout.addLayout(token_buttons_layout, row, 1)
+        row += 1
+
+        self.lm_studio_token_status_label = QLabel()
+        self.lm_studio_token_status_label.setWordWrap(True)
+        grid_layout.addWidget(self.lm_studio_token_status_label, row, 1)
+        row += 1
+        self._refresh_lm_studio_token_state()
+
+        self.lm_studio_auto_unload_check_box = SettingsBigCheckBox(
+            key='lm_studio_auto_unload',
+            default=DEFAULT_SETTINGS['lm_studio_auto_unload'],
+            text='Unload LM Studio\'s models when no longer needed')
+        grid_layout.addWidget(self.lm_studio_auto_unload_check_box, row, 1,
+                              Qt.AlignmentFlag.AlignLeft)
+        row += 1
+
+        self.lm_studio_test_button = QPushButton('Test Connection')
+        self.lm_studio_test_button.setAutoDefault(False)
+        self.lm_studio_test_button.clicked.connect(
+            self.test_lm_studio_connection)
+        grid_layout.addWidget(self.lm_studio_test_button, row, 1,
+                              Qt.AlignmentFlag.AlignLeft)
         row += 1
         
         # Model Visibility - scrollable area on same row as label
@@ -1205,7 +1288,86 @@ class SettingsDialog(QDialog):
         # Hide all models
         save_hidden_model_ids(list(MODELS))
 
+    def _refresh_lm_studio_token_state(self, status: str = ''):
+        available = credentials.is_store_available()
+        saved = bool(get_saved_lm_studio_token())
+        self.lm_studio_api_token_line_edit.setEnabled(available)
+        self.lm_studio_token_save_button.setEnabled(available)
+        self.lm_studio_token_remove_button.setEnabled(saved)
+        self.lm_studio_api_token_line_edit.setPlaceholderText(
+            'Saved (hidden). Enter a new token to replace it.' if saved
+            else 'Only needed if LM Studio requires an API token')
+        if not status:
+            if not available:
+                status = ('No secure password store is available on this '
+                          'computer, so an API token can\'t be saved.')
+                if sys.platform.startswith('linux'):
+                    status += (' Install and unlock a keyring service such '
+                               'as GNOME Keyring or KWallet.')
+            elif saved:
+                status = f'A token is saved in {credentials.store_name()}.'
+        self.lm_studio_token_status_label.setText(status)
+        self.lm_studio_token_status_label.setVisible(bool(status))
+
     @Slot()
+    def _save_lm_studio_token(self):
+        token = self.lm_studio_api_token_line_edit.text().strip()
+        if not token:
+            self._refresh_lm_studio_token_state('Enter a token to save.')
+            return
+        try:
+            save_lm_studio_token(token)
+        except Exception as exception:
+            self._refresh_lm_studio_token_state(
+                f'The token could not be saved: {exception}')
+            return
+        self.lm_studio_api_token_line_edit.clear()
+        self._refresh_lm_studio_token_state()
+
+    @Slot()
+    def _remove_lm_studio_token(self):
+        self.lm_studio_api_token_line_edit.clear()
+        if remove_lm_studio_token():
+            self._refresh_lm_studio_token_state('Removed from this computer.')
+        else:
+            self._refresh_lm_studio_token_state(
+                'The token could not be removed from the password store.')
+
+    @Slot()
+    def test_lm_studio_connection(self):
+        # A token typed in but not saved yet is tested as well.
+        token = (self.lm_studio_api_token_line_edit.text().strip()
+                 or get_saved_lm_studio_token())
+        client = LmStudioClient(self.lm_studio_server_url_line_edit.text(),
+                                token)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            model_keys = client.list_vision_model_keys()
+            error_message = None
+        except LmStudioError as error:
+            model_keys = []
+            error_message = str(error)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if error_message:
+            QMessageBox.warning(self, 'LM Studio Connection Failed',
+                                error_message)
+        elif model_keys:
+            QMessageBox.information(
+                self, 'LM Studio Connected',
+                f'Connected to LM Studio at {client.server_url}.\n\n'
+                'These image-capable models can be used for captioning:\n'
+                + '\n'.join(f'• {key}' for key in model_keys))
+        else:
+            QMessageBox.information(
+                self, 'LM Studio Connected',
+                f'Connected to LM Studio at {client.server_url}, but it has '
+                'no models that can read images. Download a model with '
+                'vision support in LM Studio (for GGUF models, the vision '
+                'part is a separate "mmproj" file that LM Studio downloads '
+                'with it).')
+        self.lm_studio_test_button.setFocus()
+
     def set_models_directory_path(self):
         models_directory_path = self.settings.value(
             'models_directory_path',

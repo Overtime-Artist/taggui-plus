@@ -162,6 +162,9 @@ _GENERAL_PREFERENCES_VALIDATORS = {
     'autocomplete_tags': _validate_bool,
     'disable_new_tag_auto_select': _validate_bool,
     'models_directory_path': _validate_str,
+    'lm_studio_enabled': _validate_bool,
+    'lm_studio_server_url': _validate_str,
+    'lm_studio_auto_unload': _validate_bool,
     'image_editor_executable_path': _validate_str,
     'image_tags_token_limit': _make_int_validator(minimum=1, maximum=999999),
     'tag_library_keep_or_remove_default_choice':
@@ -202,6 +205,7 @@ _AUTO_CAPTIONER_VALIDATORS = {
     'caption_destination':
         _make_choice_validator(member.value for member in CaptionDestination),
     'caption_destination_by_model': _validate_caption_destination_by_model,
+    'lm_studio_ignore_system_prompt': _validate_bool,
     'natural_language_position':
         _make_choice_validator(
             member.value for member in NaturalLanguagePosition),
@@ -256,6 +260,8 @@ AUTO_CAPTIONER_DEFAULTS = {
     'caption_destination': DEFAULT_SETTINGS['caption_destination'],
     'caption_destination_by_model':
         DEFAULT_SETTINGS['caption_destination_by_model'],
+    'lm_studio_ignore_system_prompt':
+        DEFAULT_SETTINGS['lm_studio_ignore_system_prompt'],
     'natural_language_position':
         DEFAULT_SETTINGS['natural_language_position'],
     'load_in_4_bit': True,
@@ -340,6 +346,10 @@ EXPORT_CATEGORIES = {
             'insert_space_after_tag_separator', 'autocomplete_tags',
             'disable_new_tag_auto_select',
             'models_directory_path', 'image_editor_executable_path',
+            # The LM Studio API token is kept in the OS password store, so it
+            # is never exported.
+            'lm_studio_enabled', 'lm_studio_server_url',
+            'lm_studio_auto_unload',
             'image_tags_token_limit',
             'tag_library_keep_or_remove_default_choice', 'tag_library_ask_keep_or_remove',
             'tag_library_new_tag_default_category_id', 'ask_before_assigning_new_tag_category',
@@ -358,6 +368,7 @@ EXPORT_CATEGORIES = {
         'keys': [
             'prompt', 'caption_start', 'caption_position',
             'caption_destination', 'caption_destination_by_model',
+            'lm_studio_ignore_system_prompt',
             'natural_language_position', 'load_in_4_bit',
             'remove_tag_separators', 'wd_tagger_show_probabilities',
             'wd_tagger_min_probability', 'wd_tagger_max_tags',

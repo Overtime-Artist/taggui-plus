@@ -1,11 +1,14 @@
 import re
 import sys
+import threading
 from pathlib import Path
 
-from PySide6.QtCore import QModelIndex, QPoint, Qt, QTimer, Signal, Slot
+from PySide6.QtCore import (QModelIndex, QPoint, QSize, Qt, QTimer, Signal,
+                            Slot)
 from PySide6.QtGui import (QColor, QFontMetrics, QSyntaxHighlighter,
                            QTextCharFormat, QTextCursor)
-from PySide6.QtWidgets import (QComboBox, QDockWidget, QFormLayout,
+from PySide6.QtWidgets import (QApplication, QComboBox, QDockWidget,
+                               QFormLayout,
                                QFrame, QHBoxLayout, QLabel, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton,
                                QScrollArea, QVBoxLayout, QWidget)
@@ -14,6 +17,10 @@ from auto_captioning.auto_captioning_model import release_memory
 from auto_captioning.captioning_thread import (CaptioningThread,
                                                get_generated_caption_data)
 from auto_captioning.models.wd_tagger import WdTagger
+from auto_captioning.models.lm_studio import (
+    MODEL_ID_PREFIX as LM_STUDIO_MODEL_ID_PREFIX, LmStudioClient,
+    LmStudioError, get_server_settings as get_lm_studio_server_settings,
+    is_lm_studio_model_id, is_unreachable_error)
 from auto_captioning.models.pixai_tagger import (PixAiTagger,
                                                  supports_precision_selection)
 from auto_captioning.models_list import MODELS, get_model_class
@@ -104,10 +111,69 @@ class HorizontalLine(QFrame):
         self.setFrameShadow(QFrame.Shadow.Raised)
 
 
+class WrappingLabel(QLabel):
+    """A label that stays on one line when there is room and wraps instead
+    of widening its panel when there isn't. (A plain word-wrapped `QLabel`
+    asks for a narrower width than one line needs, so it wraps or gets cut
+    off even when there is room.)"""
+
+    def __init__(self, text: str):
+        super().__init__(text)
+        self.setWordWrap(True)
+
+    def sizeHint(self) -> QSize:
+        margins = self.contentsMargins()
+        width = (self.fontMetrics().horizontalAdvance(self.text())
+                 + margins.left() + margins.right() + 2 * self.margin())
+        return QSize(width, self.heightForWidth(width))
+
+    def minimumSizeHint(self) -> QSize:
+        longest_word_width = max(
+            self.fontMetrics().horizontalAdvance(word)
+            for word in self.text().split())
+        return QSize(longest_word_width,
+                     self.heightForWidth(longest_word_width))
+
+
+class ModelComboBox(FocusedScrollSettingsComboBox):
+    """The Model dropdown. Announces when its list is about to open so the
+    models available in LM Studio can be refreshed."""
+    popup_about_to_show = Signal()
+
+    def showPopup(self):
+        self.popup_about_to_show.emit()
+        self.fit_popup_width()
+        super().showPopup()
+
+    def fit_popup_width(self):
+        # Widen the list to fit the longest model name (up to the screen's
+        # width) so names aren't shortened with "…" in a narrow panel.
+        view = self.view()
+        font_metrics = view.fontMetrics()
+        longest_text_width = max(
+            (font_metrics.horizontalAdvance(self.itemText(index))
+             for index in range(self.count())), default=0)
+        needed_width = (longest_text_width + 2 * view.frameWidth()
+                        + view.verticalScrollBar().sizeHint().width() + 16)
+        screen = self.screen()
+        if screen is not None:
+            needed_width = min(needed_width,
+                               screen.availableGeometry().width())
+        view.setMinimumWidth(needed_width)
+
+
 class CaptionSettingsForm(QVBoxLayout):
+    # The model keys from LM Studio (or `None` if they could not be fetched).
+    lm_studio_models_fetched = Signal(object)
+
     def __init__(self):
         super().__init__()
         self.settings = get_settings()
+        # Model IDs (with the "LM Studio: " prefix) of the image-capable
+        # models last reported by LM Studio.
+        self.lm_studio_model_ids: list[str] = []
+        self.is_fetching_lm_studio_models = False
+        self.lm_studio_models_fetched.connect(self.on_lm_studio_models_fetched)
         # Some environments raise errors other than ImportError when importing
         # bitsandbytes (e.g. a RuntimeError from a CUDA setup probe). Catch any
         # exception so a transient failure can't silently and permanently
@@ -122,13 +188,15 @@ class CaptionSettingsForm(QVBoxLayout):
             QFormLayout.RowWrapPolicy.WrapAllRows)
         basic_settings_form.setFieldGrowthPolicy(
             QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-        self.model_combo_box = FocusedScrollSettingsComboBox(
+        self.model_combo_box = ModelComboBox(
             key='model_id',
             default='Mexes/pixai-tagger-v1.0-onnx-fp32-fp16-int8')
         # `setEditable()` must be called before `addItems()` to preserve any
         # custom model that was set.
         self.model_combo_box.setEditable(True)
         self.model_combo_box.addItems(self.get_local_model_paths())
+        self.model_combo_box.popup_about_to_show.connect(
+            self.fetch_lm_studio_models)
         
         # Add visible models only
         hidden_models = get_hidden_model_ids()
@@ -174,26 +242,52 @@ class CaptionSettingsForm(QVBoxLayout):
         remove_tag_separators_layout.addWidget(remove_tag_separators_label)
         remove_tag_separators_layout.addWidget(
             self.remove_tag_separators_check_box)
+        # Only shown for LM Studio models.
+        self.ignore_system_prompt_container = QWidget()
+        ignore_system_prompt_layout = QHBoxLayout(
+            self.ignore_system_prompt_container)
+        ignore_system_prompt_layout.setAlignment(Qt.AlignmentFlag.AlignLeft)
+        ignore_system_prompt_layout.setContentsMargins(0, 0, 0, 0)
+        self.ignore_system_prompt_check_box = SettingsBigCheckBox(
+            key='lm_studio_ignore_system_prompt',
+            default=DEFAULT_SETTINGS['lm_studio_ignore_system_prompt'])
+        ignore_system_prompt_label = WrappingLabel(
+            "Ignore LM Studio's system prompt")
+        ignore_system_prompt_layout.addWidget(ignore_system_prompt_label)
+        ignore_system_prompt_layout.addWidget(
+            self.ignore_system_prompt_check_box)
         basic_settings_form.addRow('Model', self.model_combo_box)
         self.prompt_label = QLabel('Prompt')
         basic_settings_form.addRow(self.prompt_label, self.prompt_text_edit)
+        # The rows below the "Ignore LM Studio's system prompt" row go in a
+        # separate form, with that row between the two forms rather than in
+        # one. Its label wraps, and a `QFormLayout` can lay out a wrapping
+        # row with a height worked out for a different panel width (a Qt
+        # bug), clipping the label to one line and leaving a gap below it.
+        lower_basic_settings_form = QFormLayout()
+        lower_basic_settings_form.setRowWrapPolicy(
+            QFormLayout.RowWrapPolicy.WrapAllRows)
+        lower_basic_settings_form.setFieldGrowthPolicy(
+            QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         self.caption_start_label = QLabel('Start caption with')
-        basic_settings_form.addRow(self.caption_start_label,
-                                   self.caption_start_line_edit)
+        lower_basic_settings_form.addRow(self.caption_start_label,
+                                         self.caption_start_line_edit)
         self.caption_destination_label = QLabel('Destination')
-        basic_settings_form.addRow(self.caption_destination_label,
-                                   self.caption_destination_combo_box)
+        lower_basic_settings_form.addRow(self.caption_destination_label,
+                                         self.caption_destination_combo_box)
         self.caption_position_label = QLabel('Tag position')
-        basic_settings_form.addRow(self.caption_position_label,
-                                   self.caption_position_combo_box)
+        lower_basic_settings_form.addRow(self.caption_position_label,
+                                         self.caption_position_combo_box)
         self.natural_language_position_label = QLabel(
             'Natural language position')
-        basic_settings_form.addRow(self.natural_language_position_label,
-                                   self.natural_language_position_combo_box)
+        lower_basic_settings_form.addRow(
+            self.natural_language_position_label,
+            self.natural_language_position_combo_box)
         self.device_label = QLabel('Device')
-        basic_settings_form.addRow(self.device_label, self.device_combo_box)
-        basic_settings_form.addRow(self.load_in_4_bit_container)
-        basic_settings_form.addRow(self.remove_tag_separators_container)
+        lower_basic_settings_form.addRow(self.device_label,
+                                         self.device_combo_box)
+        lower_basic_settings_form.addRow(self.load_in_4_bit_container)
+        lower_basic_settings_form.addRow(self.remove_tag_separators_container)
 
         self.wd_tagger_settings_form_container = QWidget()
         wd_tagger_settings_form = QFormLayout(
@@ -238,6 +332,7 @@ class CaptionSettingsForm(QVBoxLayout):
         self.advanced_settings_form_container = QWidget()
         advanced_settings_form = QFormLayout(
             self.advanced_settings_form_container)
+        self.advanced_settings_form = advanced_settings_form
         advanced_settings_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
         advanced_settings_form.setFieldGrowthPolicy(
             QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
@@ -300,7 +395,8 @@ class CaptionSettingsForm(QVBoxLayout):
         self.update_max_image_tokens_example(
             self.max_image_tokens_spin_box.value())
         advanced_settings_form.addRow(bad_forced_words_form)
-        advanced_settings_form.addRow(HorizontalLine())
+        self.bad_forced_words_line = HorizontalLine()
+        advanced_settings_form.addRow(self.bad_forced_words_line)
         advanced_settings_form.addRow('Minimum tokens',
                                       self.min_new_token_count_spin_box)
         advanced_settings_form.addRow('Maximum tokens',
@@ -319,14 +415,19 @@ class CaptionSettingsForm(QVBoxLayout):
                                       self.repetition_penalty_spin_box)
         advanced_settings_form.addRow('No repeat n-gram size',
                                       self.no_repeat_ngram_size_spin_box)
-        advanced_settings_form.addRow(HorizontalLine())
+        self.gpu_settings_line = HorizontalLine()
+        advanced_settings_form.addRow(self.gpu_settings_line)
         advanced_settings_form.addRow('GPU index', self.gpu_index_spin_box)
+        self.bad_forced_words_form = bad_forced_words_form
         advanced_settings_form.addRow(self.max_image_tokens_label,
                                       self.max_image_tokens_spin_box)
         advanced_settings_form.addRow('', self.max_image_tokens_example_label)
         self.advanced_settings_form_container.hide()
+        self.advanced_settings_shown = False
 
         self.addLayout(basic_settings_form)
+        self.addWidget(self.ignore_system_prompt_container)
+        self.addLayout(lower_basic_settings_form)
         self.addWidget(self.wd_tagger_settings_form_container)
         self.horizontal_line = HorizontalLine()
         self.addWidget(self.horizontal_line)
@@ -370,6 +471,53 @@ class CaptionSettingsForm(QVBoxLayout):
         self.set_load_in_4_bit_visibility(self.device_combo_box.currentText())
         if not self.is_bitsandbytes_available:
             self.load_in_4_bit_check_box.setChecked(False)
+        self.fetch_lm_studio_models()
+
+    @Slot()
+    def fetch_lm_studio_models(self, clear_first: bool = False):
+        """Ask LM Studio for its image-capable models in the background (a
+        server that isn't running can take seconds to fail to connect) and
+        update the Model dropdown when it answers."""
+        server_settings = get_lm_studio_server_settings()
+        if clear_first or not server_settings['enabled']:
+            if self.lm_studio_model_ids:
+                self.lm_studio_model_ids = []
+                self.refresh_model_list()
+        if not server_settings['enabled'] or self.is_fetching_lm_studio_models:
+            return
+        self.is_fetching_lm_studio_models = True
+        client = LmStudioClient(server_settings['server_url'],
+                                server_settings['api_token'])
+
+        def fetch():
+            try:
+                model_keys = client.list_vision_model_keys(timeout=5)
+            except Exception:
+                model_keys = None
+            self.lm_studio_models_fetched.emit(model_keys)
+
+        threading.Thread(target=fetch, daemon=True).start()
+
+    @Slot(object)
+    def on_lm_studio_models_fetched(self, model_keys: list[str] | None):
+        self.is_fetching_lm_studio_models = False
+        # Keep the previous list if LM Studio could not be reached, so the
+        # models stay selectable while LM Studio is starting up. Captioning
+        # then explains what is wrong if it is still unreachable.
+        if model_keys is None or not get_lm_studio_server_settings()['enabled']:
+            return
+        model_ids = [f'{LM_STUDIO_MODEL_ID_PREFIX}{key}' for key in model_keys]
+        if model_ids == self.lm_studio_model_ids:
+            return
+        self.lm_studio_model_ids = model_ids
+        view = self.model_combo_box.view()
+        is_popup_open = view.isVisible()
+        self.refresh_model_list()
+        if is_popup_open:
+            # Reopen the list so it is sized for the new items.
+            self.model_combo_box.hidePopup()
+            self.model_combo_box.fit_popup_width()
+            QComboBox.showPopup(self.model_combo_box)
 
     def get_local_model_paths(self) -> list[str]:
         models_directory_path = self.settings.value(
@@ -400,7 +548,8 @@ class CaptionSettingsForm(QVBoxLayout):
         current_text = self.model_combo_box.currentText()
         hidden_models = get_hidden_model_ids()
         visible_models = [m for m in MODELS if m not in hidden_models]
-        items = self.get_local_model_paths() + visible_models
+        items = (self.lm_studio_model_ids + self.get_local_model_paths()
+                 + visible_models)
         # Block signals so repopulating does not overwrite the saved `model_id`
         # or trigger per-model settings reloads. `QComboBox.addItems` is called
         # directly to bypass `SettingsComboBox`'s override, which would re-add a
@@ -426,8 +575,7 @@ class CaptionSettingsForm(QVBoxLayout):
             self.load_in_4_bit_container,
             self.remove_tag_separators_container,
             self.horizontal_line,
-            self.toggle_advanced_settings_form_button,
-            self.advanced_settings_form_container
+            self.toggle_advanced_settings_form_button
         ]
         is_wd_tagger_model = get_model_class(model_id) in (WdTagger,
                                                            PixAiTagger)
@@ -435,6 +583,9 @@ class CaptionSettingsForm(QVBoxLayout):
             widget.setVisible(is_wd_tagger_model)
         for widget in non_wd_tagger_widgets:
             widget.setVisible(not is_wd_tagger_model)
+        # Only shown if the user opened them with the toggle button.
+        self.advanced_settings_form_container.setVisible(
+            not is_wd_tagger_model and self.advanced_settings_shown)
         # The Device dropdown applies to every model (including the ONNX
         # taggers), so it stays visible regardless of the selected model.
         self.device_label.setVisible(True)
@@ -453,6 +604,19 @@ class CaptionSettingsForm(QVBoxLayout):
         self.max_image_tokens_spin_box.setVisible(supports_image_token_limit)
         self.max_image_tokens_example_label.setVisible(
             supports_image_token_limit)
+        # LM Studio runs the model itself, so settings that control how
+        # TagGUI Plus loads or runs a model don't apply.
+        is_lm_studio_model = is_lm_studio_model_id(model_id)
+        self.ignore_system_prompt_container.setVisible(is_lm_studio_model)
+        self.device_label.setVisible(not is_lm_studio_model)
+        self.device_combo_box.setVisible(not is_lm_studio_model)
+        for row in (self.bad_forced_words_form, self.bad_forced_words_line,
+                    self.min_new_token_count_spin_box,
+                    self.beam_count_spin_box, self.length_penalty_spin_box,
+                    self.no_repeat_ngram_size_spin_box,
+                    self.gpu_settings_line, self.gpu_index_spin_box):
+            self.advanced_settings_form.setRowVisible(row,
+                                                      not is_lm_studio_model)
         self.set_load_in_4_bit_visibility(self.device_combo_box.currentText())
 
     @Slot(str)
@@ -460,7 +624,7 @@ class CaptionSettingsForm(QVBoxLayout):
         model_id = self.model_combo_box.currentText()
         is_wd_tagger_model = get_model_class(model_id) in (WdTagger,
                                                            PixAiTagger)
-        if is_wd_tagger_model:
+        if is_wd_tagger_model or is_lm_studio_model_id(model_id):
             self.load_in_4_bit_container.setVisible(False)
             return
         is_load_in_4_bit_available = (self.is_bitsandbytes_available
@@ -484,19 +648,19 @@ class CaptionSettingsForm(QVBoxLayout):
 
     @Slot()
     def toggle_advanced_settings_form(self):
-        if self.advanced_settings_form_container.isHidden():
-            self.advanced_settings_form_container.show()
-            self.toggle_advanced_settings_form_button.setText(
-                'Hide Advanced Settings')
-        else:
-            self.advanced_settings_form_container.hide()
-            self.toggle_advanced_settings_form_button.setText(
-                'Show Advanced Settings')
+        self.advanced_settings_shown = not self.advanced_settings_shown
+        self.advanced_settings_form_container.setVisible(
+            self.advanced_settings_shown)
+        self.toggle_advanced_settings_form_button.setText(
+            'Hide Advanced Settings' if self.advanced_settings_shown
+            else 'Show Advanced Settings')
 
     def get_caption_settings(self) -> dict:
         return {
             'model_id': self.model_combo_box.currentText(),
             'prompt': self.prompt_text_edit.toPlainText(),
+            'ignore_system_prompt':
+                self.ignore_system_prompt_check_box.isChecked(),
             'caption_start': self.caption_start_line_edit.text(),
             'caption_destination':
                 self.caption_destination_combo_box.currentText(),
@@ -631,6 +795,9 @@ class AutoCaptioner(QDockWidget):
         # "Max image tokens"). When it changes, the processor is rebuilt even if
         # the model itself can be reused.
         self.processor_cache_key = None
+        # Whether a model in LM Studio was used for captioning since its
+        # models were last unloaded (see `lm_studio.py`).
+        self.lm_studio_was_used = False
         self.current_caption_destination: str | None = None
         # Whether the last block of text in the console text edit should be
         # replaced with the next block of text that is outputted.
@@ -798,19 +965,68 @@ class AutoCaptioner(QDockWidget):
                 self, 'Captioning in progress',
                 'Cancel or finish auto-captioning before unloading the model.')
             return
-        if self.model is None:
+        is_lm_studio_model_selected = is_lm_studio_model_id(
+            self.caption_settings_form.model_combo_box.currentText())
+        should_unload_lm_studio = (is_lm_studio_model_selected
+                                   or self.lm_studio_was_used)
+        if self.model is None and not should_unload_lm_studio:
             QMessageBox.information(
                 self, 'No model loaded',
                 'There is no model currently loaded.')
             return
-        self.processor = None
-        self.model = None
-        self.model_id = None
-        self.model_device_type = None
-        self.is_model_loaded_in_4_bit = None
-        self.processor_cache_key = None
-        release_memory()
-        self.update_console_text_edit('Unloaded model and freed memory.')
+        if self.model is not None:
+            self.processor = None
+            self.model = None
+            self.model_id = None
+            self.model_device_type = None
+            self.is_model_loaded_in_4_bit = None
+            self.processor_cache_key = None
+            release_memory()
+            self.update_console_text_edit('Unloaded model and freed memory.')
+        if should_unload_lm_studio:
+            self.unload_lm_studio_models()
+
+    def unload_lm_studio_models(self):
+        server_settings = get_lm_studio_server_settings()
+        client = LmStudioClient(server_settings['server_url'],
+                                server_settings['api_token'])
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            unloaded_instance_ids = client.unload_all_models()
+        except LmStudioError as error:
+            self.update_console_text_edit(
+                f'Could not unload the models in LM Studio: {error}')
+            if is_unreachable_error(error):
+                # LM Studio was most likely closed, which frees its memory.
+                self.lm_studio_was_used = False
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.lm_studio_was_used = False
+        if unloaded_instance_ids:
+            self.update_console_text_edit(
+                f'Unloaded {", ".join(unloaded_instance_ids)} in LM Studio.')
+        else:
+            self.update_console_text_edit(
+                'LM Studio has no models loaded.')
+
+    def unload_lm_studio_models_in_background(self):
+        """Unload LM Studio's models without blocking, for when the app
+        closes. The thread isn't a daemon, so the process stays alive (with
+        no window) until LM Studio has answered or the request timed out."""
+        server_settings = get_lm_studio_server_settings()
+        client = LmStudioClient(server_settings['server_url'],
+                                server_settings['api_token'])
+
+        def unload():
+            try:
+                client.unload_all_models()
+            except LmStudioError:
+                pass
+
+        self.lm_studio_was_used = False
+        threading.Thread(target=unload, name='lm-studio-unload',
+                         daemon=False).start()
 
     @Slot(str)
     def update_console_text_edit(self, text: str):

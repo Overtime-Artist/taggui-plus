@@ -6,6 +6,8 @@ from PIL import UnidentifiedImageError
 from PySide6.QtCore import QThread, Signal
 
 from auto_captioning.auto_captioning_model import AutoCaptioningModel
+from auto_captioning.models.lm_studio import (
+    LmStudioError, LmStudioModel, unload_lm_studio_models_before_local_model)
 from auto_captioning.models_list import get_model_class
 from models.image_list_model import ImageListModel
 from utils.enums import (CaptionDestination, CaptionPosition,
@@ -123,6 +125,8 @@ class CaptioningThread(QThread):
         device_warning = model.get_device_warning()
         if device_warning:
             self.device_warning_requested.emit(device_warning)
+        if not isinstance(model, LmStudioModel):
+            unload_lm_studio_models_before_local_model(self.parent())
         model.load_processor_and_model()
         model.monkey_patch_after_loading()
         if self.is_canceled:
@@ -181,6 +185,11 @@ class CaptioningThread(QThread):
     def run(self):
         try:
             self.run_captioning()
+        except LmStudioError as exception:
+            # These are connection or setup problems with a plain-language
+            # explanation, so show just the message instead of a traceback.
+            self.is_error = True
+            print(f'Error: {exception}')
         except Exception as exception:
             self.is_error = True
             # Show the error message in the console text edit.

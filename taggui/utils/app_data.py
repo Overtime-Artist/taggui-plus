@@ -23,7 +23,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QStandardPaths
 
-from utils import credentials
+from utils import credentials, lm_studio_token
 from utils.danbooru_session import (DANBOORU_CREDENTIALS_SITE,
                                     DANBOORU_PROFILE_NAME)
 from utils.gelbooru_session import GELBOORU_CREDENTIALS_SITE
@@ -273,15 +273,22 @@ SAVED_LOGIN_SITES = {DANBOORU_CREDENTIALS_SITE: 'Danbooru',
 
 
 def get_saved_login_site_names() -> list[str]:
-    """Display names of the sites with a login saved in the password store."""
-    return [name for site, name in SAVED_LOGIN_SITES.items()
-            if credentials.has_site_credentials(site)]
+    """Display names of the sites with a login or token saved in the password
+    store."""
+    names = [name for site, name in SAVED_LOGIN_SITES.items()
+             if credentials.has_site_credentials(site)]
+    if lm_studio_token.get_saved_token():
+        names.append('LM Studio')
+    return names
 
 
 def remove_saved_logins() -> bool:
-    """Delete every saved website login from the OS password store."""
+    """Delete every saved website login and the LM Studio token from the OS
+    password store."""
     ok = True
     for site in SAVED_LOGIN_SITES:
         if not credentials.delete_site_credentials(site):
             ok = False
+    if not lm_studio_token.remove_token():
+        ok = False
     return ok
