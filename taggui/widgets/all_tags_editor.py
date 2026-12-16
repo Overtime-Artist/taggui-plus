@@ -13,6 +13,7 @@ from models.tag_counter_model import TagCounterModel
 from utils.big_widgets import TallPushButton
 from utils.elided_tooltip import ElidedToolTipListView
 from utils.enums import AllTagsFilterLogic, AllTagsSortBy, SortOrder
+from utils.right_click_mixin import RightClickKeepsCurrentMixin
 from utils.settings import get_settings, get_tag_separator
 from utils.settings_widgets import FocusedScrollSettingsComboBox
 from utils.tag_filter import TagFilterLineEdit
@@ -31,7 +32,7 @@ class ClickAction(str, Enum):
     ADD_TO_SELECTED = 'Add to selected'
 
 
-class AllTagsList(ElidedToolTipListView):
+class AllTagsList(RightClickKeepsCurrentMixin, ElidedToolTipListView):
     image_list_filter_requested = Signal(list)
     tag_addition_requested = Signal(str)
     tags_deletion_requested = Signal(list)

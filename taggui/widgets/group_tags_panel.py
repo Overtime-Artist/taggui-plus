@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication,
 
 from models.tag_library_model import TagLibraryModel
 from utils.image import Image
+from utils.right_click_mixin import RightClickKeepsCurrentMixin
 from utils.settings import DEFAULT_SETTINGS, get_settings, get_tag_separator
 from utils.wiki_access import DANBOORU, GELBOORU, is_wiki_enabled
 
@@ -242,7 +243,7 @@ class _TagBadgeDelegate(_UniformHeightDelegate):
         painter.restore()
 
 
-class _TagListView(QListView):
+class _TagListView(RightClickKeepsCurrentMixin, QListView):
     """List view whose Delete/Backspace asks the panel to remove the selection.
 
     Left/Right arrows are ignored so they bubble up to the Images pane, keeping

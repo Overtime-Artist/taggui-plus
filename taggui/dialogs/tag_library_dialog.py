@@ -21,6 +21,7 @@ from models.tag_library_model import TagLibraryModel
 from utils.elided_tooltip import (ElidedToolTipComboBox,
                                   ElidedToolTipListWidget)
 from utils.focused_scroll_mixin import FocusedScrollMixin
+from utils.right_click_mixin import RightClickKeepsCurrentMixin
 from utils.settings import get_tag_separator, get_settings, DEFAULT_SETTINGS
 from utils.settings_widgets import FocusedScrollComboBox
 from utils.utils import get_confirmation_dialog_reply, list_with_and, pluralize
@@ -473,7 +474,7 @@ class CategoryDelegate(QStyledItemDelegate):
         editor.setGeometry(option.rect)
 
 
-class TagLibraryTableView(QTableView):
+class TagLibraryTableView(RightClickKeepsCurrentMixin, QTableView):
     danbooru_wiki_requested = Signal(str)
     gelbooru_wiki_requested = Signal(str)
     rename_tag_requested = Signal(str)

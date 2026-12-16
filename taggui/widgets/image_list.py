@@ -35,6 +35,7 @@ from utils.image_file_operations import (count_caption_users,
                                          get_invalid_file_name_reason,
                                          plan_transfer,
                                          resolve_clashes_by_renaming)
+from utils.right_click_mixin import RightClickKeepsCurrentMixin
 from utils.settings import DEFAULT_SETTINGS, get_settings
 from utils.completion_store import get_completion_store
 from utils.settings_widgets import FocusedScrollSettingsComboBox
@@ -524,7 +525,7 @@ class ImageListItemDelegate(QStyledItemDelegate):
         painter.restore()
 
 
-class ImageListView(ElidedToolTipListView):
+class ImageListView(RightClickKeepsCurrentMixin, ElidedToolTipListView):
     tags_paste_requested = Signal(list, list)
     directory_reload_requested = Signal()
 
