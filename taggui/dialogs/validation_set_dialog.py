@@ -427,10 +427,13 @@ class ValidationSetDialog(QDialog):
         folders = source_folders(paths, self.directory_path, name)
         selected = self._source_folder()
         if selected is None and current_image_path is not None:
-            selected = Path(current_image_path).parent
-            if is_in_validation_folder(Path(current_image_path),
-                                       self.directory_path, name):
-                selected = None
+            current = Path(current_image_path)
+            if is_in_validation_folder(current, self.directory_path, name):
+                # Open the folder its validation subfolder is in.
+                selected = return_destination(current, self.directory_path,
+                                              name)
+            else:
+                selected = current.parent
         include_subfolders = self.include_subfolders_check_box.isChecked()
         self.folder_combo_box.blockSignals(True)
         self.folder_combo_box.clear()
