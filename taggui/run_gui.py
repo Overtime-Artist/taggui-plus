@@ -10,6 +10,7 @@ from PySide6.QtCore import QtMsgType, QTimer, qInstallMessageHandler
 from PySide6.QtGui import QImageReader
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from utils.menu_right_click import install_menu_right_click_blocker
 from utils.settings import get_settings
 
 PNG_WARNING_TO_SUPPRESS = 'libpng warning: iCCP:'
@@ -162,6 +163,7 @@ def run_gui():
     # Disable the allocation limit to allow loading large images.
     QImageReader.setAllocationLimit(0)
     install_qt_message_filter()
+    install_menu_right_click_blocker(app)
     def _create_and_show():
         try:
             app.main_window = MainWindow(app)
