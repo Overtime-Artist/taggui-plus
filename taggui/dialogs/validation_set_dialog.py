@@ -187,6 +187,15 @@ class ValidationSetDialog(QDialog):
         self._structure_timer = QTimer(self)
         self._structure_timer.setSingleShot(True)
         self._structure_timer.timeout.connect(self._on_images_added_or_removed)
+        # After a move the dialog stays open, but the main window reloads in
+        # the background; until then the items still have their old paths.
+        self._pending_move_note: str | None = None
+        self._focus_after_move = None
+        self._move_reload_timer = QTimer(self)
+        self._move_reload_timer.setSingleShot(True)
+        self._move_reload_timer.setInterval(60000)
+        self._move_reload_timer.timeout.connect(
+            self._on_images_added_or_removed)
         self._tags_timer = QTimer(self)
         self._tags_timer.setSingleShot(True)
         self._tags_timer.setInterval(150)
@@ -371,9 +380,9 @@ class ValidationSetDialog(QDialog):
         self.move_button = QPushButton()
         self.move_button.clicked.connect(self.move_picks)
         review_row.addWidget(self.move_button)
-        close_button = QPushButton('Close')
-        close_button.clicked.connect(self.reject)
-        review_row.addWidget(close_button)
+        self.close_button = QPushButton('Close')
+        self.close_button.clicked.connect(self.reject)
+        review_row.addWidget(self.close_button)
         layout.addLayout(review_row)
 
         self._populate_folders(current_image_path)
@@ -568,14 +577,22 @@ class ValidationSetDialog(QDialog):
         """Images were added, removed, renamed or moved outside the app (or
         by the main window): start over with the current folder contents."""
         had_picks = bool(self._picked_items)
+        move_note = self._pending_move_note
+        self._pending_move_note = None
+        self._move_reload_timer.stop()
         if self._scanner is not None:
             self._scanner.cancel()
         self._populate_folders(None)
         self._scope_changed()
-        self._outside_change_note = (
-            'The folder changed outside the app, so the picks were cleared.'
-            if had_picks else '')
+        if move_note is not None:
+            self._outside_change_note = move_note
+        else:
+            self._outside_change_note = (
+                'The folder changed outside the app, so the picks were '
+                'cleared.' if had_picks else '')
         self._update_status()
+        if move_note is not None:
+            self._restore_focus_after_move()
 
     @Slot(QModelIndex)
     def _open_image(self, index: QModelIndex):
@@ -785,9 +802,9 @@ class ValidationSetDialog(QDialog):
                                       description='picked')
         if not transferred:
             return
-        self.accept()
-        if callable(self.reload_callback):
-            self.reload_callback()
+        self._wait_for_reload_after_move(
+            f'Moved {count} {pluralize("image", count)} to '
+            f'"{validation_folder.name}".')
 
     @Slot()
     def return_existing(self):
@@ -825,9 +842,36 @@ class ValidationSetDialog(QDialog):
                 transferred = True
         if not transferred:
             return
-        self.accept()
+        self._wait_for_reload_after_move(
+            f'Moved {count} {pluralize("image", count)} back into '
+            f'{target}.')
+
+    def _wait_for_reload_after_move(self, note: str):
+        """Keep the dialog open while the main window reloads the moved
+        files; the dialog starts over once the image list changes."""
+        self._pending_move_note = note
+        self._focus_after_move = QApplication.focusWidget()
+        self._clear_picks()
+        self._update_buttons()
+        self.status_label.setText(note + '\nUpdating the image list...')
+        self._move_reload_timer.start()
         if callable(self.reload_callback):
             self.reload_callback()
+
+    def _restore_focus_after_move(self):
+        widget = self._focus_after_move
+        self._focus_after_move = None
+        try:
+            if (widget is not None and widget.window() is self
+                    and widget.isEnabled() and widget.isVisible()):
+                widget.setFocus()
+                return
+        except RuntimeError:
+            pass
+        if self.pick_button.isEnabled():
+            self.pick_button.setFocus()
+        else:
+            self.close_button.setFocus()
 
     def done(self, result: int):
         if self._scanner is not None:
@@ -843,6 +887,7 @@ class ValidationSetDialog(QDialog):
         except (RuntimeError, TypeError):
             pass
         self._structure_timer.stop()
+        self._move_reload_timer.stop()
         self._tags_timer.stop()
         super().done(result)
 
@@ -988,3 +1033,8 @@ class ValidationSetDialog(QDialog):
             f'Move {count} {pluralize("Image", count)} to "{name}"')
         self.move_button.setEnabled(count > 0
                                     and not self._folder_name_error())
+        if self._pending_move_note is not None:
+            for button in (self.never_pick_button, self.allow_button,
+                           self.drop_button, self.return_button,
+                           self.pick_button, self.move_button):
+                button.setEnabled(False)
