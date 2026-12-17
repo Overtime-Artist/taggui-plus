@@ -1,6 +1,6 @@
 from PySide6.QtCore import (QEvent, QMargins, QModelIndex, QPoint, QRect,
                             QSize, Qt, QTimer)
-from PySide6.QtGui import QColor, QCursor, QPainter, QPen
+from PySide6.QtGui import QColor, QCursor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame,
                                QListView, QMainWindow, QStyle,
                                QStyledItemDelegate, QStyleOptionViewItem,
@@ -23,11 +23,13 @@ class _ThumbnailDelegate(QStyledItemDelegate):
     """Draws only the thumbnail, framed by the selection colour, plus the
     Images pane's complete mark and resolution badge when they are enabled."""
 
-    def __init__(self, parent, image_width: int, overlay_delegate=None):
+    def __init__(self, parent, image_width: int, image_list_view=None):
         super().__init__(parent)
         self.image_width = image_width
-        # The Images pane's delegate; it holds the badge/mark settings.
-        self.overlay_delegate = overlay_delegate
+        # The Images pane's view; its delegate holds the badge/mark settings
+        # and its font (Images pane font size setting) sizes the mark.
+        self.image_list_view = image_list_view
+        self.overlay_delegate = getattr(image_list_view, 'item_delegate', None)
 
     def _thumbnail_size(self, index: QModelIndex) -> QSize:
         width = self.image_width
@@ -64,8 +66,11 @@ class _ThumbnailDelegate(QStyledItemDelegate):
             painter.fillRect(thumbnail_rect, QColor(255, 255, 255, 25))
         image = index.data(Qt.ItemDataRole.UserRole)
         if self.overlay_delegate is not None and image is not None:
+            overlay_option = QStyleOptionViewItem(option)
+            overlay_option.font = self.image_list_view.font()
+            overlay_option.fontMetrics = QFontMetrics(overlay_option.font)
             self.overlay_delegate.paint_thumbnail_overlays(
-                painter, option, image, thumbnail_rect)
+                painter, overlay_option, image, thumbnail_rect)
         view = option.widget
         if (view is not None and index == view.currentIndex()
                 and option.state & QStyle.StateFlag.State_Selected):
@@ -113,8 +118,7 @@ class FocusImageStrip(QFrame):
         self.list_view.setModel(image_list_view.model())
         self.list_view.setSelectionModel(image_list_view.selectionModel())
         self.list_view.setItemDelegate(_ThumbnailDelegate(
-            self.list_view, image_width,
-            getattr(image_list_view, 'item_delegate', None)))
+            self.list_view, image_width, image_list_view))
         # Keep keyboard focus where the user was (e.g. Image Tags).
         self.list_view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.list_view.setFrameShape(QFrame.Shape.NoFrame)
