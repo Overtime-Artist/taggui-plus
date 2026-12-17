@@ -6,9 +6,9 @@ from __future__ import annotations
 import random
 from pathlib import Path
 
-from PySide6.QtCore import (QAbstractListModel, QEvent, QModelIndex, QRect,
-                            QSize, Qt, QTimer, QUrl, Slot)
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPen
+from PySide6.QtCore import (QAbstractListModel, QEvent, QItemSelectionModel,
+                            QModelIndex, QRect, QSize, Qt, QTimer, Slot)
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox,
                                QDialog, QGridLayout, QGroupBox, QHBoxLayout,
                                QLabel, QLineEdit, QListView, QMessageBox,
@@ -16,8 +16,10 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox,
                                QProgressDialog, QPushButton, QSizePolicy,
                                QStyle, QStyledItemDelegate, QVBoxLayout)
 
-from dialogs.find_duplicates_dialog import (DuplicateScanner,
+from dialogs.find_duplicates_dialog import (DuplicateScanner, _format_size,
                                             _get_scanner_keeper)
+from dialogs.image_preview_dialog import (OverlayImagePreviewDialog,
+                                          grid_cell_cap)
 from models.image_list_model import ImageListModel
 from utils.duplicate_detection import DuplicateCache
 from utils.image_file_operations import (get_invalid_file_name_reason,
@@ -216,8 +218,8 @@ class ValidationSetDialog(QDialog):
         # Picks dropped by the user, kept out until the scope changes.
         self._dropped_items: set[int] = set()
         self._missed_tags_text = ''
-
-        self.setWindowTitle('Create Validation Set')
+        # The full-size viewer while it is open.
+        self._viewer: _ValidationPreviewDialog | None = None
         screen = QApplication.primaryScreen()
         width, height = 1060, 860
         if screen is not None:
@@ -231,7 +233,8 @@ class ValidationSetDialog(QDialog):
 
         description = QLabel(
             'Hold out a tag-balanced share of a folder\'s images (with their '
-            'captions) for validation. Double-click a thumbnail to open it.')
+            'captions) for validation. Double-click a thumbnail to view it '
+            'full size.')
         description.setWordWrap(True)
         layout.addWidget(description)
 
@@ -580,6 +583,9 @@ class ValidationSetDialog(QDialog):
         """Images were added, removed, renamed or moved outside the app (or
         by the main window): start over with the current folder contents."""
         had_picks = bool(self._picked_items)
+        if self._viewer is not None:
+            # Its items are about to be rebuilt.
+            self._viewer.reject()
         move_note = self._pending_move_note
         self._pending_move_note = None
         self._move_reload_timer.stop()
@@ -600,7 +606,30 @@ class ValidationSetDialog(QDialog):
     @Slot(QModelIndex)
     def _open_image(self, index: QModelIndex):
         item = index.data(Qt.ItemDataRole.UserRole)
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.items[item].path)))
+        if item is None:
+            return
+        viewer = _ValidationPreviewDialog(
+            self, list(self.thumbnail_model.items), item)
+        viewer.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self._viewer = viewer
+        try:
+            viewer.exec()
+        finally:
+            self._viewer = None
+        self.list_view.setFocus()
+
+    def show_item(self, item: int):
+        """Select ``item`` in the thumbnail grid (if shown) and scroll to
+        it, so the grid follows the full-size viewer."""
+        try:
+            row = self.thumbnail_model.items.index(item)
+        except ValueError:
+            self.list_view.clearSelection()
+            return
+        index = self.thumbnail_model.index(row)
+        self.list_view.selectionModel().setCurrentIndex(
+            index, QItemSelectionModel.SelectionFlag.ClearAndSelect)
+        self.list_view.scrollTo(index)
 
     # ------------------------------------------------------------------
     # Picking
@@ -742,9 +771,12 @@ class ValidationSetDialog(QDialog):
         return [index.data(Qt.ItemDataRole.UserRole)
                 for index in self.list_view.selectionModel().selectedIndexes()]
 
-    def set_never_pick(self, marked: bool):
-        items = [item for item in self._selected_items()
-                 if item < self._candidate_count]
+    def set_never_pick(self, marked: bool, items: list[int] | None = None):
+        """Mark (or unmark) the selected images, or ``items``, "never
+        pick"."""
+        if items is None:
+            items = self._selected_items()
+        items = [item for item in items if item < self._candidate_count]
         if not items:
             return
         try:
@@ -763,9 +795,13 @@ class ValidationSetDialog(QDialog):
         self._update_all()
 
     @Slot()
-    def drop_picks(self):
-        items = [item for item in self._selected_items()
-                 if item in self._picked_items]
+    def drop_picks(self, items: list[int] | None = None):
+        """Drop the selected picks, or ``items``, with the rest of their
+        variant groups."""
+        if not isinstance(items, list):
+            # Also when called by the button's clicked(bool) signal.
+            items = self._selected_items()
+        items = [item for item in items if item in self._picked_items]
         if not items:
             return
         self._dropped_items.update(items)
@@ -1041,3 +1077,253 @@ class ValidationSetDialog(QDialog):
                            self.drop_button, self.return_button,
                            self.pick_button, self.move_button):
                 button.setEnabled(False)
+
+
+class _ViewerImagesModel(QAbstractListModel):
+    """The images the full-size viewer can show (indices into the dialog's
+    item list), in the shape the main ImageViewer expects."""
+
+    def __init__(self, dialog: ValidationSetDialog, items: list[int],
+                 parent=None):
+        super().__init__(parent)
+        self.dialog = dialog
+        self.items = list(items)
+        self._rows = {item: row for row, item in enumerate(self.items)}
+
+    def add_items(self, items):
+        new = [item for item in dict.fromkeys(items)
+               if item not in self._rows]
+        if not new:
+            return
+        first = len(self.items)
+        self.beginInsertRows(QModelIndex(), first, first + len(new) - 1)
+        for item in new:
+            self._rows[item] = len(self.items)
+            self.items.append(item)
+        self.endInsertRows()
+
+    def row_of(self, item: int) -> int:
+        return self._rows[item]
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.items)
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        if not index.isValid() or not 0 <= index.row() < len(self.items):
+            return None
+        item = self.items[index.row()]
+        if role == Qt.ItemDataRole.UserRole:
+            return self.dialog.items[item]
+        if role == Qt.ItemDataRole.DecorationRole:
+            return self.dialog.thumbnail(item)
+        return None
+
+
+class _ValidationPreviewDialog(OverlayImagePreviewDialog):
+    """Full-size viewer for the Create Validation Set thumbnails, styled
+    like the Find Duplicates viewer. Steps through the thumbnails that were
+    shown when it opened, can mark the shown image "never pick" or drop it
+    from the picks, and can show its variant group as a grid."""
+
+    def __init__(self, owner: ValidationSetDialog, shown_items: list[int],
+                 item: int):
+        super().__init__(owner, _ViewerImagesModel(owner, shown_items))
+        self.model.setParent(self)
+        self.owner = owner
+        self.sequence = list(shown_items)
+        self.current = item
+        # Where Previous / Next continue from after viewing a variant that
+        # wasn't among the thumbnails shown.
+        self.anchor = self.sequence.index(item)
+        self.grid_items: list[int] = []
+
+        self.variants_button = self._make_button('Variants (G)')
+        self.variants_button.clicked.connect(self.toggle_grid)
+        self._fill_bar(self.view_overlay, (
+            self.variants_button, self.full_screen_button,
+            self.close_button))
+
+        self.prev_button = self._make_button('\u25c0 Previous')
+        self.prev_button.clicked.connect(lambda: self._step(-1))
+        self.never_pick_button = self._make_button('Never pick (N)')
+        self.never_pick_button.clicked.connect(self.toggle_never_pick)
+        self.drop_button = self._make_button('Drop pick (D)')
+        self.drop_button.clicked.connect(self.drop_pick)
+        self.next_button = self._make_button('Next \u25b6')
+        self.next_button.clicked.connect(lambda: self._step(1))
+        self._fill_bar(self.nav_overlay, (
+            self.prev_button, self.never_pick_button, self.drop_button,
+            self.next_button))
+
+        self._add_shortcuts(owner, (
+            (Qt.Key.Key_Left, lambda: self._step(-1)),
+            (Qt.Key.Key_Right, lambda: self._step(1)),
+            (Qt.Key.Key_N, self.toggle_never_pick),
+            (Qt.Key.Key_D, self.drop_pick),
+            (Qt.Key.Key_G, self.toggle_grid),
+            (Qt.Key.Key_Return, self._on_enter),
+            (Qt.Key.Key_Enter, self._on_enter)))
+        self._show_current()
+
+    # --- Showing images -----------------------------------------------------
+
+    def _row(self, item: int) -> int:
+        return self.model.row_of(item)
+
+    def _grid_indices(self) -> list[QModelIndex]:
+        return [self.model.index(self._row(item)) for item in self.grid_items]
+
+    def _variant_group(self, item: int) -> list[int]:
+        owner = self.owner
+        unit = owner._unit_of_item.get(item)
+        if owner._units is None or unit is None:
+            return [item]
+        return sorted(owner._units[unit])
+
+    def _update_grid_marks(self):
+        """Dim the variants marked "never pick", like the Find Duplicates
+        grid dims the images that aren't kept. Peek keeps the current cell
+        undimmed; hovering a cell undims it too."""
+        self.viewer.set_grid_peek(True)
+        self.viewer.set_marked_paths(
+            [str(self.owner.items[item].path) for item in self.grid_items
+             if not self.owner.is_never_pick(item)])
+
+    def _show_current(self, keep_zoom: bool = False):
+        if self._grid:
+            self._update_grid_marks()
+            self.viewer.update_grid_current(
+                self._grid_indices(), self.grid_items.index(self.current),
+                grid_cell_cap())
+        else:
+            self._show_single(self._row(self.current), keep_zoom)
+        self._update_info()
+
+    def _status(self, item: int) -> str:
+        owner = self.owner
+        if item >= owner._candidate_count:
+            return f'Already in "{owner.folder_name or DEFAULT_FOLDER_NAME}"'
+        if item in owner._picked_items:
+            return 'Picked'
+        if owner.is_never_pick(item):
+            return 'Never pick'
+        if item in owner._dropped_items:
+            return 'Dropped'
+        return 'Not picked'
+
+    def _update_info(self):
+        owner = self.owner
+        item = self.current
+        image = owner.items[item]
+        name = image.path.name
+        if item in self.sequence:
+            position = self.sequence.index(item)
+            name += f'  \u2014  {position + 1} of {len(self.sequence)}'
+        self.setWindowTitle(f'{image.path}' + name[len(image.path.name):])
+        self.name_label.setText(name)
+        parts = []
+        if image.dimensions:
+            width, height = image.dimensions
+            parts.append(f'{width}\u00d7{height}')
+        try:
+            parts.append(_format_size(image.path.stat().st_size))
+        except OSError:
+            pass
+        parts.append(self._status(item))
+        variants = owner.unit_size(item)
+        if variants > 1:
+            parts.append(f'{variants} variants')
+        self.details_label.setText('  \u2022  '.join(parts))
+
+        editable = owner._pending_move_note is None
+        stepping = (len(self.grid_items) if self._grid
+                    else len(self.sequence)) > 1
+        self.prev_button.setEnabled(stepping)
+        self.next_button.setEnabled(stepping)
+        never_pick = owner.is_never_pick(item)
+        self.never_pick_button.setText(
+            'Allow picking (N)' if never_pick else 'Never pick (N)')
+        self.never_pick_button.setEnabled(
+            editable and item < owner._candidate_count)
+        self.drop_button.setEnabled(
+            editable and item in owner._picked_items)
+        self.variants_button.setText(
+            'Single view (G)' if self._grid else 'Variants (G)')
+        self.variants_button.setEnabled(
+            self._grid or len(self._variant_group(item)) > 1)
+        self._finish_info_update()
+        owner.show_item(item)
+
+    def _step(self, delta):
+        if self._grid:
+            if len(self.grid_items) < 2:
+                return
+            position = self.grid_items.index(self.current)
+            self.current = self.grid_items[
+                (position + delta) % len(self.grid_items)]
+        else:
+            if len(self.sequence) < 2:
+                return
+            if self.current in self.sequence:
+                self.anchor = self.sequence.index(self.current)
+            self.anchor = (self.anchor + delta) % len(self.sequence)
+            self.current = self.sequence[self.anchor]
+        self._show_current(keep_zoom=not self._grid)
+
+    def _after_action(self):
+        if self._grid:
+            self._update_grid_marks()
+        self._update_info()
+
+    def toggle_never_pick(self):
+        owner = self.owner
+        item = self.current
+        if (owner._pending_move_note is not None
+                or item >= owner._candidate_count):
+            return
+        owner.set_never_pick(not owner.is_never_pick(item), [item])
+        self._after_action()
+
+    def drop_pick(self):
+        owner = self.owner
+        if (owner._pending_move_note is not None
+                or self.current not in owner._picked_items):
+            return
+        owner.drop_picks([self.current])
+        self._after_action()
+
+    def toggle_grid(self):
+        if self._grid:
+            self._grid = False
+            if self.current in self.sequence:
+                self.anchor = self.sequence.index(self.current)
+            self._show_current()
+            return
+        group = self._variant_group(self.current)
+        if len(group) < 2:
+            return
+        self.grid_items = group
+        self.model.add_items(group)
+        self._grid = True
+        self._update_grid_marks()
+        self.viewer.show_grid(self._grid_indices(),
+                              group.index(self.current), grid_cell_cap())
+        self._update_info()
+
+    def _open_current_in_single_view(self):
+        if self._grid:
+            self.toggle_grid()
+
+    @Slot(QModelIndex)
+    def _on_grid_cell_clicked(self, proxy_index):
+        # Like the main grid: a click makes the cell current.
+        if not self._grid or not proxy_index.isValid():
+            return
+        item = self.model.items[proxy_index.row()]
+        if item != self.current and item in self.grid_items:
+            self.current = item
+            self._show_current()
+
+    def _on_enter(self):
+        if self._grid:
+            self._open_current_in_single_view()
