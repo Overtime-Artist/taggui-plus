@@ -189,8 +189,11 @@ class DirectoryAnalyticsDialog(QDialog):
         self.subfolder_tree = QTreeWidget()
         self.subfolder_tree.setColumnCount(len(self._SUBFOLDER_HEADERS))
         self.subfolder_tree.setHeaderLabels(self._SUBFOLDER_HEADERS)
+        # Clicking a row highlights it so its figures are easier to follow.
         self.subfolder_tree.setSelectionMode(
-            QAbstractItemView.SelectionMode.NoSelection)
+            QAbstractItemView.SelectionMode.SingleSelection)
+        self.subfolder_tree.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows)
         self.subfolder_tree.setUniformRowHeights(True)
         header = self.subfolder_tree.header()
         header.setStretchLastSection(False)
@@ -210,6 +213,8 @@ class DirectoryAnalyticsDialog(QDialog):
             self._show_subfolder_menu)
         # Folders the user collapsed, kept when the table is rebuilt.
         self._collapsed_subfolders: set[str] = set()
+        # The highlighted row, kept when the table is rebuilt.
+        self._selected_subfolder: str | None = None
         subfolder_tab = QWidget()
         subfolder_layout = QVBoxLayout(subfolder_tab)
         subfolder_layout.setContentsMargins(0, 6, 0, 0)
@@ -602,8 +607,11 @@ class DirectoryAnalyticsDialog(QDialog):
         # folders still fit once expanded.
         self._fit_subfolder_columns()
         for item in items.values():
-            if item.data(0, _KEY_ROLE) in self._collapsed_subfolders:
+            key = item.data(0, _KEY_ROLE)
+            if key in self._collapsed_subfolders:
                 item.setExpanded(False)
+            if key == self._selected_subfolder:
+                tree.setCurrentItem(item)
 
     @staticmethod
     def _subtree(item: QTreeWidgetItem) -> list[QTreeWidgetItem]:
@@ -620,6 +628,9 @@ class DirectoryAnalyticsDialog(QDialog):
         tree = self.subfolder_tree
         if tree.topLevelItemCount() == 0:
             return
+        selected = tree.selectedItems()
+        self._selected_subfolder = (selected[0].data(0, _KEY_ROLE)
+                                    if selected else None)
         self._collapsed_subfolders = {
             item.data(0, _KEY_ROLE)
             for top in range(tree.topLevelItemCount())
@@ -638,13 +649,19 @@ class DirectoryAnalyticsDialog(QDialog):
         expand_action.setEnabled(any(not row.isExpanded() for row in folders))
         collapse_action = menu.addAction('Collapse All')
         collapse_action.setEnabled(any(row.isExpanded() for row in folders))
+        to_collapse = folders
+        if item.parent() is None and item.isExpanded():
+            # The main folder collapses in two steps: first its subfolders,
+            # leaving the direct subfolders listed, then the main folder.
+            subfolders = [row for row in folders[1:] if row.isExpanded()]
+            to_collapse = subfolders or [item]
         chosen = menu.exec(tree.viewport().mapToGlobal(position))
         menu.deleteLater()
         if chosen is expand_action:
             for row in folders:
                 row.setExpanded(True)
         elif chosen is collapse_action:
-            for row in folders:
+            for row in to_collapse:
                 row.setExpanded(False)
 
     _COLUMN_GAP = 24

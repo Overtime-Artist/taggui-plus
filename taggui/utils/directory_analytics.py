@@ -38,9 +38,10 @@ _BUCKET_EDGES = (512, 1024, 2048)
 NO_DATA = '\u2014'
 # How many "most common" tags to keep in the report.
 _TOP_TAGS = 25
-# Operating-system housekeeping files that are not counted as "other files".
+# Operating-system housekeeping files, and TagGUI's own validation-set settings
+# (utils.validation_set.NEVER_PICK_FILE_NAME), are not counted as "other files".
 _SYSTEM_FILE_NAMES = {'thumbs.db', 'ehthumbs.db', 'ehthumbs_vista.db',
-                      'desktop.ini', '.ds_store'}
+                      'desktop.ini', '.ds_store', '.taggui_validation.json'}
 # How often (in files) the folder walk reports progress.
 _WALK_PROGRESS_EVERY = 500
 # Named aspect ratios, expressed as long-side / short-side (>= 1.0). Orientation
