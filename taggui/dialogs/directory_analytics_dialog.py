@@ -19,12 +19,13 @@ import sys
 from html import escape
 from pathlib import Path
 
-from PySide6.QtCore import (QObject, QRunnable, Qt, QThreadPool, QUrl,
-                            Signal, Slot)
+from PySide6.QtCore import (QObject, QPoint, QRunnable, Qt, QThreadPool,
+                            QUrl, Signal, Slot)
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog,
                                QFileDialog,
-                               QHBoxLayout, QHeaderView, QLabel, QMessageBox,
+                               QHBoxLayout, QHeaderView, QLabel, QMenu,
+                               QMessageBox,
                                QProgressDialog, QPushButton, QStyle,
                                QStyleOptionTabWidgetFrame, QTabWidget,
                                QTextBrowser, QTreeWidget, QTreeWidgetItem,
@@ -48,6 +49,8 @@ _IMAGE_LINK = 'image'
 _FILE_LINK = 'file'
 
 _SORT_ROLE = Qt.ItemDataRole.UserRole
+# A subfolder row's path relative to the main folder, joined with '/'.
+_KEY_ROLE = Qt.ItemDataRole.UserRole + 1
 
 
 def reveal_in_file_manager(path) -> bool:
@@ -201,12 +204,19 @@ class DirectoryAnalyticsDialog(QDialog):
                 | Qt.AlignmentFlag.AlignVCenter)
         self.subfolder_tree.setSortingEnabled(True)
         self.subfolder_tree.sortByColumn(0, Qt.SortOrder.AscendingOrder)
+        self.subfolder_tree.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.CustomContextMenu)
+        self.subfolder_tree.customContextMenuRequested.connect(
+            self._show_subfolder_menu)
+        # Folders the user collapsed, kept when the table is rebuilt.
+        self._collapsed_subfolders: set[str] = set()
         subfolder_tab = QWidget()
         subfolder_layout = QVBoxLayout(subfolder_tab)
         subfolder_layout.setContentsMargins(0, 6, 0, 0)
         subfolder_note = QLabel(
             'Figures include subfolders. Direct counts only the images saved '
-            'in the folder itself.')
+            'in the folder itself. Right-click a folder to expand or collapse '
+            'it and all its subfolders.')
         subfolder_note.setWordWrap(True)
         subfolder_note.setContentsMargins(6, 0, 6, 0)
         subfolder_layout.addWidget(subfolder_note)
@@ -414,6 +424,7 @@ class DirectoryAnalyticsDialog(QDialog):
         self._link_targets = []
         for browser in self._browsers.values():
             browser.setHtml(f'<p style="color:gray;">{escape(text)}</p>')
+        self._remember_collapsed_subfolders()
         self.subfolder_tree.clear()
 
     def _render_report(self, report: AnalyticsReport):
@@ -550,6 +561,7 @@ class DirectoryAnalyticsDialog(QDialog):
         row's figures include its subfolders; "Direct" counts only the images
         saved in that folder itself."""
         tree = self.subfolder_tree
+        self._remember_collapsed_subfolders()
         tree.setSortingEnabled(False)
         tree.clear()
         right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
@@ -569,6 +581,7 @@ class DirectoryAnalyticsDialog(QDialog):
             items[key] = item
             item.setText(0, name)
             item.setData(0, _SORT_ROLE, name.casefold())
+            item.setData(0, _KEY_ROLE, '/'.join(key))
             values = [
                 (sub.image_count, str(sub.image_count)),
                 (sub.direct_image_count, str(sub.direct_image_count)),
@@ -585,7 +598,54 @@ class DirectoryAnalyticsDialog(QDialog):
                 item.setTextAlignment(column, right)
         tree.setSortingEnabled(True)
         tree.expandAll()
+        # Fit the columns while every row is shown, so names in collapsed
+        # folders still fit once expanded.
         self._fit_subfolder_columns()
+        for item in items.values():
+            if item.data(0, _KEY_ROLE) in self._collapsed_subfolders:
+                item.setExpanded(False)
+
+    @staticmethod
+    def _subtree(item: QTreeWidgetItem) -> list[QTreeWidgetItem]:
+        """`item` and every row below it."""
+        items = [item]
+        index = 0
+        while index < len(items):
+            parent = items[index]
+            items.extend(parent.child(i) for i in range(parent.childCount()))
+            index += 1
+        return items
+
+    def _remember_collapsed_subfolders(self):
+        tree = self.subfolder_tree
+        if tree.topLevelItemCount() == 0:
+            return
+        self._collapsed_subfolders = {
+            item.data(0, _KEY_ROLE)
+            for top in range(tree.topLevelItemCount())
+            for item in self._subtree(tree.topLevelItem(top))
+            if item.childCount() and not item.isExpanded()}
+
+    @Slot(QPoint)
+    def _show_subfolder_menu(self, position: QPoint):
+        tree = self.subfolder_tree
+        item = tree.itemAt(position)
+        if item is None:
+            return
+        folders = [row for row in self._subtree(item) if row.childCount()]
+        menu = QMenu(self)
+        expand_action = menu.addAction('Expand All')
+        expand_action.setEnabled(any(not row.isExpanded() for row in folders))
+        collapse_action = menu.addAction('Collapse All')
+        collapse_action.setEnabled(any(row.isExpanded() for row in folders))
+        chosen = menu.exec(tree.viewport().mapToGlobal(position))
+        menu.deleteLater()
+        if chosen is expand_action:
+            for row in folders:
+                row.setExpanded(True)
+        elif chosen is collapse_action:
+            for row in folders:
+                row.setExpanded(False)
 
     _COLUMN_GAP = 24
 
