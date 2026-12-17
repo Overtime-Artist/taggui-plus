@@ -1,0 +1,224 @@
+from PySide6.QtCore import (QEvent, QMargins, QModelIndex, QPoint, QRect,
+                            QSize, Qt, QTimer)
+from PySide6.QtGui import QColor, QCursor, QPainter, QPen
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame,
+                               QListView, QMainWindow, QStyle,
+                               QStyledItemDelegate, QStyleOptionViewItem,
+                               QVBoxLayout, QWidget)
+
+from utils.right_click_mixin import RightClickKeepsCurrentMixin
+from widgets.image_viewer import overlay_style_sheet
+
+# Distance from the window's left edge (px) that reveals the strip.
+TRIGGER_WIDTH_PX = 8
+# Padding around each thumbnail; the selection colour shows in it.
+THUMBNAIL_PADDING_PX = 3
+FRAME_MARGIN_PX = 4
+# After the cursor leaves the strip, wait this long before hiding it so a
+# brief overshoot doesn't close it.
+HIDE_DELAY_MS = 300
+
+
+class _ThumbnailDelegate(QStyledItemDelegate):
+    """Draws only the thumbnail, framed by the selection colour."""
+
+    def __init__(self, parent, image_width: int):
+        super().__init__(parent)
+        self.image_width = image_width
+
+    def _thumbnail_size(self, index: QModelIndex) -> QSize:
+        width = self.image_width
+        size = index.data(Qt.ItemDataRole.SizeHintRole)
+        if isinstance(size, QSize) and size.width() > 0:
+            height = round(width * size.height() / size.width())
+        else:
+            height = width
+        # Same cap as the Images pane: at most three times as tall as wide.
+        return QSize(width, max(1, min(height, width * 3)))
+
+    def sizeHint(self, option: QStyleOptionViewItem,
+                 index: QModelIndex) -> QSize:
+        padding = THUMBNAIL_PADDING_PX
+        return self._thumbnail_size(index).grownBy(
+            QMargins(padding, padding, padding, padding))
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem,
+              index: QModelIndex):
+        style = (option.widget.style() if option.widget is not None
+                 else QApplication.style())
+        panel_option = QStyleOptionViewItem(option)
+        # Only paint the selection/hover background here; no text or focus
+        # rectangle.
+        panel_option.state &= ~QStyle.StateFlag.State_HasFocus
+        style.drawPrimitive(QStyle.PrimitiveElement.PE_PanelItemViewItem,
+                            panel_option, painter, option.widget)
+        thumbnail_rect = QRect(QPoint(0, 0), self._thumbnail_size(index))
+        thumbnail_rect.moveCenter(option.rect.center())
+        icon = index.data(Qt.ItemDataRole.DecorationRole)
+        if icon is not None:
+            icon.paint(painter, thumbnail_rect, Qt.AlignmentFlag.AlignCenter)
+        else:
+            painter.fillRect(thumbnail_rect, QColor(255, 255, 255, 25))
+        view = option.widget
+        if (view is not None and index == view.currentIndex()
+                and option.state & QStyle.StateFlag.State_Selected):
+            painter.save()
+            pen = QPen(option.palette.highlight().color().lighter(150), 2)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(option.rect.adjusted(1, 1, -1, -1))
+            painter.restore()
+
+
+class _StripListView(RightClickKeepsCurrentMixin, QListView):
+    def __init__(self, parent, context_menu_view: QAbstractItemView):
+        super().__init__(parent)
+        self._context_menu_view = context_menu_view
+
+    def contextMenuEvent(self, event):
+        # Offer the Images pane's menu; it acts on the shared selection.
+        menu = getattr(self._context_menu_view, 'context_menu', None)
+        if menu is not None:
+            menu.exec(event.globalPos())
+
+
+class FocusImageStrip(QFrame):
+    """Focus mode's slide-out thumbnail list. It appears when the mouse
+    touches the window's left edge and hides once the mouse leaves it. It
+    shares the Images pane's model and selection, so clicking a thumbnail
+    behaves exactly as it does in the Images pane."""
+
+    def __init__(self, window: QMainWindow, image_list_view: QListView,
+                 image_width: int):
+        super().__init__(window)
+        self._window = window
+        self._image_list_view = image_list_view
+        self._enabled = False
+        self.setObjectName('overlayBar')
+        self.setAttribute(Qt.WidgetAttribute.WA_NoMousePropagation)
+        self.list_view = _StripListView(self, image_list_view)
+        self.list_view.setModel(image_list_view.model())
+        self.list_view.setSelectionModel(image_list_view.selectionModel())
+        self.list_view.setItemDelegate(
+            _ThumbnailDelegate(self.list_view, image_width))
+        # Keep keyboard focus where the user was (e.g. Image Tags).
+        self.list_view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.list_view.setFrameShape(QFrame.Shape.NoFrame)
+        self.list_view.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list_view.setVerticalScrollMode(
+            QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.list_view.setUniformItemSizes(False)
+        self.list_view.setSpacing(1)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(FRAME_MARGIN_PX, FRAME_MARGIN_PX,
+                                  FRAME_MARGIN_PX, FRAME_MARGIN_PX)
+        layout.addWidget(self.list_view)
+        # Invisible strip along the left edge that reveals the list.
+        self._trigger_zone = QWidget(window)
+        self._trigger_zone.setAttribute(
+            Qt.WidgetAttribute.WA_NoSystemBackground)
+        self._trigger_zone.setMouseTracking(True)
+        self._trigger_zone.installEventFilter(self)
+        self._trigger_zone.hide()
+        self._hide_timer = QTimer(self)
+        self._hide_timer.setSingleShot(True)
+        self._hide_timer.setInterval(HIDE_DELAY_MS)
+        self._hide_timer.timeout.connect(self._hide_if_mouse_away)
+        window.installEventFilter(self)
+        self.refresh_style()
+        self.set_image_width(image_width)
+        self.hide()
+
+    def refresh_style(self):
+        self.setStyleSheet(
+            overlay_style_sheet()
+            + 'QFrame#overlayBar { border-top-left-radius: 0; '
+              'border-bottom-left-radius: 0; }'
+            + 'QListView { background: transparent; border: none; }')
+
+    def set_image_width(self, image_width: int):
+        image_width = max(image_width, 16)
+        self.list_view.itemDelegate().image_width = image_width
+        self.list_view.doItemsLayout()
+        scroll_bar_width = self.list_view.style().pixelMetric(
+            QStyle.PixelMetric.PM_ScrollBarExtent)
+        self.setFixedWidth(image_width + 2 * THUMBNAIL_PADDING_PX
+                           + 2 * self.list_view.spacing()
+                           + scroll_bar_width + 2 * FRAME_MARGIN_PX + 2)
+        self._update_geometry()
+
+    def set_enabled(self, enabled: bool):
+        """Turn the strip on (focus mode) or off."""
+        self._enabled = enabled
+        self._hide_timer.stop()
+        self.hide()
+        self._trigger_zone.setVisible(enabled)
+        if enabled:
+            self._update_geometry()
+            self._trigger_zone.raise_()
+
+    def reveal(self):
+        if not self._enabled or self.isVisible():
+            return
+        self.list_view.setSelectionMode(self._image_list_view.selectionMode())
+        self._update_geometry()
+        self.show()
+        self.raise_()
+        current = self.list_view.currentIndex()
+        if current.isValid():
+            self.list_view.scrollTo(
+                current, QAbstractItemView.ScrollHint.PositionAtCenter)
+
+    def _update_geometry(self):
+        window = self._window
+        top = 0
+        menu_bar = window.menuWidget()
+        if menu_bar is not None and menu_bar.isVisible():
+            top = menu_bar.geometry().bottom() + 1
+        bottom = window.height()
+        status_bar = window.findChild(QWidget, 'qt_statusbar')
+        if status_bar is not None and status_bar.isVisible():
+            bottom = status_bar.geometry().top()
+        height = max(0, bottom - top)
+        self._trigger_zone.setGeometry(0, top, TRIGGER_WIDTH_PX, height)
+        self.setGeometry(0, top, self.width(), height)
+        if self._enabled:
+            self._trigger_zone.raise_()
+            if self.isVisible():
+                self.raise_()
+
+    def _mouse_is_over(self) -> bool:
+        return self.rect().contains(self.mapFromGlobal(QCursor.pos()))
+
+    def _hide_if_mouse_away(self):
+        if not self.isVisible():
+            return
+        # Stay open while a context menu, dialog or mouse drag is in progress.
+        if (self._mouse_is_over()
+                or QApplication.activePopupWidget() is not None
+                or QApplication.activeModalWidget() is not None
+                or QApplication.mouseButtons() != Qt.MouseButton.NoButton):
+            self._hide_timer.start()
+            return
+        self.hide()
+
+    def enterEvent(self, event):
+        self._hide_timer.stop()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hide_timer.start()
+        super().leaveEvent(event)
+
+    def eventFilter(self, obj, event):
+        if obj is self._trigger_zone:
+            # Don't open while a mouse button is held (e.g. panning the
+            # image towards the edge).
+            if (event.type() in (QEvent.Type.Enter, QEvent.Type.MouseMove)
+                    and QApplication.mouseButtons()
+                    == Qt.MouseButton.NoButton):
+                self.reveal()
+        elif obj is self._window and event.type() == QEvent.Type.Resize:
+            self._update_geometry()
+        return super().eventFilter(obj, event)
