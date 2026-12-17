@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PySide6.QtCore import (QEvent, QFile, QItemSelection, QItemSelectionModel,
                             QItemSelectionRange, QMimeData, QModelIndex,
-                            QPersistentModelIndex, QPointF, QRectF, QSize,
+                            QPersistentModelIndex, QPointF, QRect, QRectF, QSize,
                             QTimer, QUrl, Qt, Signal, Slot)
 from PySide6.QtGui import (QAction, QColor, QDesktopServices, QDrag, QFont,
                            QIcon, QImageReader, QKeyEvent, QMouseEvent,
@@ -453,54 +453,64 @@ class ImageListItemDelegate(QStyledItemDelegate):
                     text)
                 painter.restore()
 
-        if self.show_completion_icon and image.is_complete:
+        if ((self.show_completion_icon and image.is_complete)
+                or (self.show_badge and image.dimensions)):
             option_copy = QStyleOptionViewItem(option)
             self.initStyleOption(option_copy, index)
             icon_rect = style.subElementRect(
                 QStyle.SubElement.SE_ItemViewItemDecoration, option_copy,
                 option_copy.widget)
-            if not icon_rect.isEmpty():
-                diameter = max(16, round(option.fontMetrics.height() * 1.15))
-                badge_rect = QRectF(0, 0, diameter, diameter)
-                badge_rect.moveTopRight(QRectF(icon_rect).topRight())
-                badge_rect.translate(-4, 4)
-                # Hollow green ring with a green checkmark; the interior is
-                # left transparent so the thumbnail shows through.
-                stroke_width = max(1.5, diameter * 0.11)
-                green = QColor('#3cc23c')
-                painter.save()
-                painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-                pen = QPen(green, stroke_width)
-                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-                pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-                painter.setPen(pen)
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                ring_rect = badge_rect.adjusted(
-                    stroke_width / 2, stroke_width / 2,
-                    -stroke_width / 2, -stroke_width / 2)
-                painter.drawEllipse(ring_rect)
-                # Checkmark drawn as a two-segment polyline inside the ring.
-                left = badge_rect.left() + diameter * 0.28
-                right = badge_rect.right() - diameter * 0.24
-                mid_x = badge_rect.left() + diameter * 0.44
-                top_y = badge_rect.top() + diameter * 0.38
-                mid_y = badge_rect.top() + diameter * 0.52
-                bottom_y = badge_rect.top() + diameter * 0.66
-                painter.drawPolyline([
-                    QPointF(left, mid_y),
-                    QPointF(mid_x, bottom_y),
-                    QPointF(right, top_y)])
-                painter.restore()
+            self.paint_thumbnail_overlays(painter, option, image, icon_rect)
 
-        if not self.show_badge or not image.dimensions:
-            return
-        option_copy = QStyleOptionViewItem(option)
-        self.initStyleOption(option_copy, index)
-        icon_rect = style.subElementRect(
-            QStyle.SubElement.SE_ItemViewItemDecoration, option_copy,
-            option_copy.widget)
+    def paint_thumbnail_overlays(self, painter: QPainter,
+                                 option: QStyleOptionViewItem, image: Image,
+                                 icon_rect: QRect):
+        """Draw the complete mark and resolution badge (each only if enabled
+        in settings) over a thumbnail occupying `icon_rect`."""
         if icon_rect.isEmpty():
             return
+        if self.show_completion_icon and image.is_complete:
+            self._paint_completion_icon(painter, option, icon_rect)
+        if self.show_badge and image.dimensions:
+            self._paint_resolution_badge(painter, option, image, icon_rect)
+
+    def _paint_completion_icon(self, painter: QPainter,
+                               option: QStyleOptionViewItem, icon_rect: QRect):
+        diameter = max(16, round(option.fontMetrics.height() * 1.15))
+        badge_rect = QRectF(0, 0, diameter, diameter)
+        badge_rect.moveTopRight(QRectF(icon_rect).topRight())
+        badge_rect.translate(-4, 4)
+        # Hollow green ring with a green checkmark; the interior is
+        # left transparent so the thumbnail shows through.
+        stroke_width = max(1.5, diameter * 0.11)
+        green = QColor('#3cc23c')
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pen = QPen(green, stroke_width)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        ring_rect = badge_rect.adjusted(
+            stroke_width / 2, stroke_width / 2,
+            -stroke_width / 2, -stroke_width / 2)
+        painter.drawEllipse(ring_rect)
+        # Checkmark drawn as a two-segment polyline inside the ring.
+        left = badge_rect.left() + diameter * 0.28
+        right = badge_rect.right() - diameter * 0.24
+        mid_x = badge_rect.left() + diameter * 0.44
+        top_y = badge_rect.top() + diameter * 0.38
+        mid_y = badge_rect.top() + diameter * 0.52
+        bottom_y = badge_rect.top() + diameter * 0.66
+        painter.drawPolyline([
+            QPointF(left, mid_y),
+            QPointF(mid_x, bottom_y),
+            QPointF(right, top_y)])
+        painter.restore()
+
+    def _paint_resolution_badge(self, painter: QPainter,
+                                option: QStyleOptionViewItem, image: Image,
+                                icon_rect: QRect):
         resolution_text = f'{image.dimensions[0]}x{image.dimensions[1]}'
         overlay_font = QFont(option.font)
         overlay_font.setPointSize(self.badge_font_size)

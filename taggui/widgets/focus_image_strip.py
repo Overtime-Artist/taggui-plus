@@ -20,11 +20,14 @@ HIDE_DELAY_MS = 300
 
 
 class _ThumbnailDelegate(QStyledItemDelegate):
-    """Draws only the thumbnail, framed by the selection colour."""
+    """Draws only the thumbnail, framed by the selection colour, plus the
+    Images pane's complete mark and resolution badge when they are enabled."""
 
-    def __init__(self, parent, image_width: int):
+    def __init__(self, parent, image_width: int, overlay_delegate=None):
         super().__init__(parent)
         self.image_width = image_width
+        # The Images pane's delegate; it holds the badge/mark settings.
+        self.overlay_delegate = overlay_delegate
 
     def _thumbnail_size(self, index: QModelIndex) -> QSize:
         width = self.image_width
@@ -59,6 +62,10 @@ class _ThumbnailDelegate(QStyledItemDelegate):
             icon.paint(painter, thumbnail_rect, Qt.AlignmentFlag.AlignCenter)
         else:
             painter.fillRect(thumbnail_rect, QColor(255, 255, 255, 25))
+        image = index.data(Qt.ItemDataRole.UserRole)
+        if self.overlay_delegate is not None and image is not None:
+            self.overlay_delegate.paint_thumbnail_overlays(
+                painter, option, image, thumbnail_rect)
         view = option.widget
         if (view is not None and index == view.currentIndex()
                 and option.state & QStyle.StateFlag.State_Selected):
@@ -74,6 +81,12 @@ class _StripListView(RightClickKeepsCurrentMixin, QListView):
     def __init__(self, parent, context_menu_view: QAbstractItemView):
         super().__init__(parent)
         self._context_menu_view = context_menu_view
+
+    def viewportEvent(self, event):
+        # No hover tooltips (user preference).
+        if event.type() == QEvent.Type.ToolTip:
+            return True
+        return super().viewportEvent(event)
 
     def contextMenuEvent(self, event):
         # Offer the Images pane's menu; it acts on the shared selection.
@@ -99,8 +112,9 @@ class FocusImageStrip(QFrame):
         self.list_view = _StripListView(self, image_list_view)
         self.list_view.setModel(image_list_view.model())
         self.list_view.setSelectionModel(image_list_view.selectionModel())
-        self.list_view.setItemDelegate(
-            _ThumbnailDelegate(self.list_view, image_width))
+        self.list_view.setItemDelegate(_ThumbnailDelegate(
+            self.list_view, image_width,
+            getattr(image_list_view, 'item_delegate', None)))
         # Keep keyboard focus where the user was (e.g. Image Tags).
         self.list_view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.list_view.setFrameShape(QFrame.Shape.NoFrame)

@@ -1838,6 +1838,7 @@ class MainWindow(QMainWindow):
     @Slot()
     def refresh_image_list_resolution_badge_style(self):
         self.image_list.list_view.refresh_resolution_badge_style()
+        self.focus_image_strip.list_view.viewport().update()
 
     def refresh_pane_title_fonts(self):
         dock_widgets = (self.image_list, self.image_tags_editor,
