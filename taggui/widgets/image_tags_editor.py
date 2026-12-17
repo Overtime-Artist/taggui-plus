@@ -16,6 +16,7 @@ from models.tag_library_model import TagLibraryModel
 from models.proxy_image_list_model import ProxyImageListModel
 from utils.elided_tooltip import ElidedToolTipListView
 from utils.image import Image, build_caption_text
+from utils.right_click_mixin import RightClickKeepsCurrentMixin
 from utils.settings import DEFAULT_SETTINGS, get_settings, get_tag_separator
 from utils.settings_widgets import FocusedScrollComboBox, SettingsComboBox
 from utils.text_edit_item_delegate import TextEditItemDelegate
@@ -691,7 +692,7 @@ class NaturalLanguageTextEdit(QPlainTextEdit):
         self._is_dirty = False
 
 
-class ImageTagsList(ElidedToolTipListView):
+class ImageTagsList(RightClickKeepsCurrentMixin, ElidedToolTipListView):
     danbooru_wiki_requested = Signal(str)
     gelbooru_wiki_requested = Signal(str)
     # Tags whose unviewed marker was just dropped because they were selected.

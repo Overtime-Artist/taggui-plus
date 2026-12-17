@@ -84,14 +84,15 @@ def is_within(path: Path, folder: Path, include_subfolders: bool) -> bool:
 
 def source_folders(image_paths, root: Path, folder_name: str) -> list[Path]:
     """Every folder (the root and those below it) that holds images, plus
-    their parents up to the root, leaving out validation folders. Sorted by
-    path."""
+    their parents up to the root, leaving out validation folders. A folder
+    whose images were all set aside is still listed. Sorted by path."""
     root_key = get_path_key(root)
     folders = {root_key: root}
     for path in image_paths:
         if is_in_validation_folder(path, root, folder_name):
-            continue
-        folder = path.parent
+            folder = return_destination(path, root, folder_name)
+        else:
+            folder = path.parent
         while True:
             key = get_path_key(folder)
             if key in folders or len(key) < len(root_key):

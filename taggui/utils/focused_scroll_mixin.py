@@ -50,7 +50,11 @@ class ClickAwayFocusClearer(QObject):
         self.widget = None
         app = QApplication.instance()
         if app is not None:
-            app.removeEventFilter(self)
+            try:
+                app.removeEventFilter(self)
+            except RuntimeError:
+                # Already deleted while the app shuts down.
+                pass
 
 
 _click_away_focus_clearer: ClickAwayFocusClearer | None = None

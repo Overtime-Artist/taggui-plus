@@ -13,18 +13,20 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import (QAbstractListModel, QEvent, QModelIndex, QObject,
-                            QPoint, QRect, QRunnable, QSize, Qt, QThread,
+                            QRunnable, Qt, QThread,
                             QThreadPool, QTimer, Signal, Slot)
-from PySide6.QtGui import (QColor, QFont, QIcon, QImageReader, QKeySequence,
-                           QPainter, QPalette, QPen, QPixmap, QShortcut)
+from PySide6.QtGui import (QColor, QFont, QIcon, QImageReader,
+                           QPainter, QPalette, QPen, QPixmap)
 from PySide6.QtWidgets import (QApplication, QCheckBox,
                                QComboBox, QDialog,
                                QFileDialog, QFrame, QGroupBox,
                                QHBoxLayout, QLabel, QMessageBox,
                                QPlainTextEdit, QProgressDialog, QPushButton,
-                               QScrollArea, QSizePolicy, QSlider, QToolButton,
+                               QScrollArea, QSizePolicy, QSlider,
                                QVBoxLayout, QWidget)
 
+from dialogs.image_preview_dialog import (OverlayImagePreviewDialog,
+                                          grid_cell_cap)
 from models.image_list_model import ImageListModel, Scope
 from utils.duplicate_detection import (DuplicateCache, find_duplicate_groups,
                                        hamming_distance)
@@ -33,8 +35,7 @@ from utils.settings_widgets import (FocusedScrollSettingsComboBox,
                                     SettingsBigCheckBox)
 from utils.utils import get_confirmation_dialog_reply, pluralize
 from widgets.image_list import transfer_images, trash_images
-from widgets.image_viewer import (GRID_DIM_OPACITY, ImageViewer,
-                                  overlay_style_sheet)
+from widgets.image_viewer import GRID_DIM_OPACITY
 
 # Thumbnail edge length (pixels) for the cards in a duplicate group.
 _THUMBNAIL_SIZE = 140
@@ -1280,30 +1281,9 @@ class _GroupImagesModel(QAbstractListModel):
         return None
 
 
-_OVERLAY_MARGIN = 10
-
-
-def _main_window_key_sequences(widget, shortcut_id: str,
-                               attribute: str) -> list[QKeySequence] | None:
-    """Return the keys the main window currently uses for one of its
-    QShortcut-based actions (including any extra bindings), or None when no
-    ancestor of ``widget`` has that shortcut."""
-    window = widget
-    while window is not None and not hasattr(window, attribute):
-        window = window.parentWidget()
-    if window is None:
-        return None
-    shortcuts = [getattr(window, attribute)]
-    shortcuts += getattr(window, '_extra_qshortcuts', {}).get(shortcut_id, [])
-    return [shortcut.key() for shortcut in shortcuts]
-
-
-class _PreviewDialog(QDialog):
-    """Large viewer for a duplicate group, built on the main image viewer:
-    zoom (mouse wheel, + / -), pan (drag) and double-click to reset, a
-    single-image view that cycles through the group and a grid view of the
-    whole group, with controls overlaid on the image and a full-screen
-    toggle.
+class _PreviewDialog(OverlayImagePreviewDialog):
+    """Large viewer for a duplicate group: a single-image view that cycles
+    through the group and a grid view of the whole group.
 
     ``keep_box_members`` is a list of ``(QCheckBox | None, member)`` tuples
     shared with the main dialog, so "Keep this image" here toggles the
@@ -1314,45 +1294,18 @@ class _PreviewDialog(QDialog):
     current_changed = Signal(object)
 
     def __init__(self, parent, keep_box_members, index, thumbnails=None):
-        super().__init__(parent)
+        members = [member for _keep_box, member in keep_box_members]
+        super().__init__(parent,
+                         _GroupImagesModel(members, thumbnails or {}, None))
+        self.model.setParent(self)
         self.keep_box_members = keep_box_members
         self.index = index
-        self._grid = False
-        self._was_maximized = False
-        self._zoomed_at_double_click = False
-        members = [member for _keep_box, member in keep_box_members]
-        self.model = _GroupImagesModel(members, thumbnails or {}, self)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        self.viewer = ImageViewer(self.model)
-        layout.addWidget(self.viewer)
-        viewport = self.viewer.scroll_area.viewport()
-
-        # Top left: what is shown.
-        self.info_overlay = self._make_overlay(viewport)
-        info_layout = QVBoxLayout(self.info_overlay)
-        info_layout.setContentsMargins(0, 3, 0, 3)
-        info_layout.setSpacing(0)
-        self.name_label = QLabel()
-        self.name_label.setObjectName('overlayTitle')
-        self.details_label = QLabel()
-        info_layout.addWidget(self.name_label)
-        info_layout.addWidget(self.details_label)
-
-        # Top right: view controls.
-        self.view_overlay = self._make_overlay(viewport)
         self.grid_button = self._make_button('Grid view (G)')
         self.grid_button.clicked.connect(self.toggle_grid)
-        self.full_screen_button = self._make_button('Full screen (F11)')
-        self.full_screen_button.clicked.connect(self.toggle_full_screen)
-        self.close_button = self._make_button('Close (Esc)')
-        self.close_button.clicked.connect(self.reject)
         self._fill_bar(self.view_overlay, (
             self.grid_button, self.full_screen_button, self.close_button))
 
-        # Bottom centre: paging and the keep decision.
-        self.nav_overlay = self._make_overlay(viewport)
         self.prev_button = self._make_button('\u25c0 Previous')
         self.prev_button.clicked.connect(lambda: self._step(-1))
         self.keep_button = self._make_button('Keep this image (K)')
@@ -1363,109 +1316,20 @@ class _PreviewDialog(QDialog):
         self.next_button.clicked.connect(lambda: self._step(1))
         self._fill_bar(self.nav_overlay, (
             self.prev_button, self.keep_button, self.next_button))
-        self.overlays = (self.info_overlay, self.view_overlay,
-                         self.nav_overlay)
 
-        # Watch for double-clicks over the image, and viewport resizes to
-        # keep the controls in their corners.
-        for widget in (viewport, self.viewer.image_label):
-            widget.installEventFilter(self)
-
-        self.viewer.grid_cell_clicked.connect(self._on_grid_cell_clicked)
-        # Double-clicking a grid cell opens it in the single-image view.
-        self.viewer.scroll_area.reset_requested.connect(
-            self._on_double_click)
-
-        own_keys = []
-        for key, slot in (
-                (Qt.Key.Key_Left, lambda: self._step(-1)),
-                (Qt.Key.Key_Right, lambda: self._step(1)),
-                (Qt.Key.Key_K, self._keep_current),
-                (Qt.Key.Key_G, self.toggle_grid),
-                (Qt.Key.Key_F11, self.toggle_full_screen),
-                (Qt.Key.Key_Return, self._on_enter),
-                (Qt.Key.Key_Enter, self._on_enter),
-                (Qt.Key.Key_Plus, self.viewer.zoom_in),
-                (Qt.Key.Key_Equal, self.viewer.zoom_in),
-                (Qt.Key.Key_Minus, self.viewer.zoom_out),
-                (Qt.Key.Key_0, self.viewer.reset_view),
-                (Qt.Key.Key_Escape, None)):
-            sequence = QKeySequence(key)
-            own_keys.append(sequence.toString())
-            if slot is not None:
-                QShortcut(sequence, self).activated.connect(slot)
-        # The main window's zoom keys (Ctrl+0 / Ctrl++ / Ctrl+- unless
-        # customized) work here too. A key is never bound twice, since Qt
-        # ignores a key that two shortcuts share.
-        for shortcut_id, attribute, slot, defaults in (
-                ('reset_image_zoom', 'reset_image_zoom_shortcut',
-                 self.viewer.reset_view, ['Ctrl+0']),
-                ('zoom_in', 'zoom_in_shortcut', self.viewer.zoom_in,
-                 ['Ctrl++', 'Ctrl+=']),
-                ('zoom_out', 'zoom_out_shortcut', self.viewer.zoom_out,
-                 ['Ctrl+-'])):
-            sequences = _main_window_key_sequences(parent, shortcut_id,
-                                                   attribute)
-            if sequences is None:
-                sequences = [QKeySequence(text) for text in defaults]
-            for sequence in sequences:
-                text = sequence.toString()
-                if sequence.isEmpty() or text in own_keys:
-                    continue
-                own_keys.append(text)
-                QShortcut(sequence, self).activated.connect(slot)
-
-        screen = self.screen() or QApplication.primaryScreen()
-        available = screen.availableGeometry()
-        self.resize(int(available.width() * 0.85),
-                    int(available.height() * 0.85))
+        self._add_shortcuts(parent, (
+            (Qt.Key.Key_Left, lambda: self._step(-1)),
+            (Qt.Key.Key_Right, lambda: self._step(1)),
+            (Qt.Key.Key_K, self._keep_current),
+            (Qt.Key.Key_G, self.toggle_grid),
+            (Qt.Key.Key_Return, self._on_enter),
+            (Qt.Key.Key_Enter, self._on_enter)))
         self._show_current()
-
-    @staticmethod
-    def _make_overlay(parent) -> QFrame:
-        # Styled like the main image viewer's focus mode bar.
-        overlay = QFrame(parent)
-        overlay.setObjectName('overlayBar')
-        overlay.setStyleSheet(overlay_style_sheet())
-        overlay.setCursor(Qt.CursorShape.ArrowCursor)
-        # Clicks on the panel itself must not pan the image or pick a cell.
-        overlay.setAttribute(Qt.WidgetAttribute.WA_NoMousePropagation)
-        return overlay
-
-    @staticmethod
-    def _fill_bar(overlay: QFrame, buttons):
-        """Lay ``buttons`` out in a row on ``overlay``, split by thin
-        separators like the focus mode bar."""
-        layout = QHBoxLayout(overlay)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-        for position, button in enumerate(buttons):
-            if position:
-                separator = QFrame()
-                separator.setObjectName('overlaySeparator')
-                separator.setFixedWidth(1)
-                layout.addWidget(separator)
-            layout.addWidget(button)
-
-    @staticmethod
-    def _make_button(text: str) -> QToolButton:
-        button = QToolButton()
-        button.setText(text)
-        button.setCursor(Qt.CursorShape.PointingHandCursor)
-        # Keep keyboard focus off the buttons so the arrow keys, Enter and
-        # Esc always reach the viewer's shortcuts.
-        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        return button
 
     # --- Showing images -----------------------------------------------------
 
     def _indices(self) -> list[QModelIndex]:
         return [self.model.index(row) for row in range(self.model.rowCount())]
-
-    def _grid_cell_cap(self) -> int:
-        return max(1, get_settings().value(
-            'variant_grid_cell_cap',
-            defaultValue=DEFAULT_SETTINGS['variant_grid_cell_cap'], type=int))
 
     def _kept_members(self) -> list:
         return [member for keep_box, member in self.keep_box_members
@@ -1480,28 +1344,14 @@ class _PreviewDialog(QDialog):
             [str(member.path) for member in self._kept_members()])
 
     def _show_current(self, keep_zoom: bool = False):
-        """Show the current image, in the single-image or the grid view.
-        With ``keep_zoom`` the zoom and position carry over, so the same
-        detail can be compared across the group."""
+        """Show the current image, in the single-image or the grid view."""
         if self._grid:
             self._update_grid_marks()
             self.viewer.update_grid_current(self._indices(), self.index,
-                                            self._grid_cell_cap())
+                                            grid_cell_cap())
         else:
-            self.viewer.exit_grid()
-            index = self.model.index(self.index)
-            if keep_zoom:
-                # Unlike load_image, this keeps the previous picture on
-                # screen until the new one is decoded, instead of first
-                # showing a blurry thumbnail placeholder, so small
-                # differences can be compared at fit-to-window zoom too.
-                self.viewer.reload_image(index)
-            else:
-                self.viewer.load_image(index)
+            self._show_single(self.index, keep_zoom)
         self._update_info()
-
-    def _at_fit_zoom(self) -> bool:
-        return abs(self.viewer.zoom_factor - 1.0) < 1e-9
 
     def _update_info(self):
         _keep_box, member = self.keep_box_members[self.index]
@@ -1531,7 +1381,8 @@ class _PreviewDialog(QDialog):
         keep_box = self.keep_box_members[self.index][0]
         if keep_box is not None and keep_box.isChecked():
             self.keep_button.setText('Keeping this image (K)')
-            self.keep_button.setIcon(self._check_mark_icon())
+            self.keep_button.setIcon(
+                self._mark_icon(self.keep_button, '\u2713', _KEPT_GREEN))
         else:
             self.keep_button.setText('Keep this image (K)')
             self.keep_button.setIcon(QIcon())
@@ -1539,10 +1390,7 @@ class _PreviewDialog(QDialog):
         self.grid_button.setText('Single view (G)' if self._grid
                                  else 'Grid view (G)')
         self.grid_button.setEnabled(multiple or self._grid)
-        self.full_screen_button.setText(
-            'Exit full screen (F11)' if self.isFullScreen()
-            else 'Full screen (F11)')
-        self._position_overlays()
+        self._finish_info_update()
         self.current_changed.emit(member)
 
     def _step(self, delta):
@@ -1568,13 +1416,12 @@ class _PreviewDialog(QDialog):
         if self._grid:
             self._update_grid_marks()
             self.viewer.show_grid(self._indices(), self.index,
-                                  self._grid_cell_cap())
+                                  grid_cell_cap())
             self._update_info()
         else:
             self._show_current()
 
-    def _open_in_single_view(self, row: int):
-        self.index = row
+    def _open_current_in_single_view(self):
         self._grid = False
         self._show_current()
 
@@ -1585,101 +1432,15 @@ class _PreviewDialog(QDialog):
             self.index = proxy_index.row()
             self._show_current()
 
-    def _on_double_click(self):
-        # In a zoomed grid, a double-click only resets the zoom (the viewer
-        # does that itself); once the whole grid fits, it opens the cell.
-        if self._grid and not self._zoomed_at_double_click:
-            # The first click of the double-click already made the cell
-            # under the cursor current.
-            QTimer.singleShot(0, lambda: self._open_in_single_view(
-                self.index))
-
     def _on_enter(self):
         if self._grid:
-            self._open_in_single_view(self.index)
+            self._open_current_in_single_view()
         else:
             # Enter only keeps; unkeeping needs K or the button, so a stray
             # Enter can't drop an image from the keep list.
             keep_box = self.keep_box_members[self.index][0]
             if keep_box is not None and not keep_box.isChecked():
                 self._keep_current()
-
-    # --- Full screen ----------------------------------------------------------
-
-    def toggle_full_screen(self):
-        if self.isFullScreen():
-            if self._was_maximized:
-                self.showMaximized()
-            else:
-                self.showNormal()
-        else:
-            self._was_maximized = self.isMaximized()
-            # Without this, QDialog re-centres itself when shown and lands a
-            # few pixels off the monitor, so the Windows taskbar stays on top.
-            self.setAttribute(Qt.WidgetAttribute.WA_Moved, True)
-            self.showFullScreen()
-        self._update_info()
-
-    def keyPressEvent(self, event):
-        if event.key() == Qt.Key.Key_Escape and self.isFullScreen():
-            self.toggle_full_screen()
-            event.accept()
-            return
-        super().keyPressEvent(event)
-
-    # --- Overlaid controls ----------------------------------------------------
-
-    def _position_overlays(self):
-        viewport = self.viewer.scroll_area.viewport()
-        width = viewport.width()
-        height = viewport.height()
-        for overlay in self.overlays:
-            overlay.adjustSize()
-        self.info_overlay.move(_OVERLAY_MARGIN, _OVERLAY_MARGIN)
-        view_x = width - self.view_overlay.width() - _OVERLAY_MARGIN
-        view_y = _OVERLAY_MARGIN
-        # In a narrow window, put the buttons under the info box.
-        if view_x < self.info_overlay.geometry().right() + _OVERLAY_MARGIN:
-            view_x = max(_OVERLAY_MARGIN, view_x)
-            view_y = self.info_overlay.geometry().bottom() + _OVERLAY_MARGIN
-        self.view_overlay.move(view_x, view_y)
-        self.nav_overlay.move(
-            (width - self.nav_overlay.width()) // 2,
-            height - self.nav_overlay.height() - _OVERLAY_MARGIN)
-        for overlay in self.overlays:
-            overlay.raise_()
-
-    def _check_mark_icon(self) -> QIcon:
-        """A green check mark the size of the Keep button's text."""
-        self.keep_button.ensurePolished()
-        metrics = self.keep_button.fontMetrics()
-        ratio = self.devicePixelRatioF()
-        size = QSize(metrics.horizontalAdvance('\u2713'), metrics.height())
-        pixmap = QPixmap(size * ratio)
-        pixmap.setDevicePixelRatio(ratio)
-        pixmap.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(pixmap)
-        painter.setFont(self.keep_button.font())
-        painter.setPen(QColor(_KEPT_GREEN))
-        painter.drawText(QRect(QPoint(0, 0), size),
-                         Qt.AlignmentFlag.AlignCenter, '\u2713')
-        painter.end()
-        self.keep_button.setIconSize(size)
-        return QIcon(pixmap)
-
-    def eventFilter(self, watched, event):
-        event_type = event.type()
-        if event_type == QEvent.Type.MouseButtonDblClick:
-            # Seen before the viewer resets the zoom for the same event.
-            self._zoomed_at_double_click = not self._at_fit_zoom()
-        elif (event_type == QEvent.Type.Resize
-              and watched is self.viewer.scroll_area.viewport()):
-            self._position_overlays()
-        return False
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        QTimer.singleShot(0, self._position_overlays)
 
 
 class _GroupCards:
