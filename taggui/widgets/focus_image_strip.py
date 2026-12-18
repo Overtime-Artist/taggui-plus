@@ -1,5 +1,5 @@
-from PySide6.QtCore import (QEvent, QMargins, QModelIndex, QPoint, QRect,
-                            QSize, Qt, QTimer)
+from PySide6.QtCore import (QElapsedTimer, QEvent, QMargins, QModelIndex,
+                            QPoint, QRect, QSize, Qt, QTimer)
 from PySide6.QtGui import QColor, QCursor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame,
                                QListView, QMainWindow, QStyle,
@@ -17,6 +17,10 @@ FRAME_MARGIN_PX = 4
 # After the cursor leaves the strip, wait this long before hiding it so a
 # brief overshoot doesn't close it.
 HIDE_DELAY_MS = 300
+# While open, the strip checks where the cursor is this often. Leave events
+# alone aren't reliable: a fast move past the edge onto another monitor can
+# reveal the strip without it ever receiving Enter/Leave.
+HIDE_POLL_MS = 100
 
 
 class _ThumbnailDelegate(QStyledItemDelegate):
@@ -140,9 +144,9 @@ class FocusImageStrip(QFrame):
         self._trigger_zone.installEventFilter(self)
         self._trigger_zone.hide()
         self._hide_timer = QTimer(self)
-        self._hide_timer.setSingleShot(True)
-        self._hide_timer.setInterval(HIDE_DELAY_MS)
+        self._hide_timer.setInterval(HIDE_POLL_MS)
         self._hide_timer.timeout.connect(self._hide_if_mouse_away)
+        self._away_timer = QElapsedTimer()
         window.installEventFilter(self)
         self.refresh_style()
         self.set_image_width(image_width)
@@ -183,6 +187,8 @@ class FocusImageStrip(QFrame):
         self._update_geometry()
         self.show()
         self.raise_()
+        self._away_timer.invalidate()
+        self._hide_timer.start()
         current = self.list_view.currentIndex()
         if current.isValid():
             self.list_view.scrollTo(
@@ -211,22 +217,29 @@ class FocusImageStrip(QFrame):
 
     def _hide_if_mouse_away(self):
         if not self.isVisible():
+            self._hide_timer.stop()
             return
         # Stay open while a context menu, dialog or mouse drag is in progress.
         if (self._mouse_is_over()
                 or QApplication.activePopupWidget() is not None
                 or QApplication.activeModalWidget() is not None
                 or QApplication.mouseButtons() != Qt.MouseButton.NoButton):
-            self._hide_timer.start()
+            self._away_timer.invalidate()
             return
-        self.hide()
+        if not self._away_timer.isValid():
+            self._away_timer.start()
+        elif self._away_timer.elapsed() >= HIDE_DELAY_MS:
+            self.hide()
 
-    def enterEvent(self, event):
+    def hideEvent(self, event):
         self._hide_timer.stop()
-        super().enterEvent(event)
+        super().hideEvent(event)
 
     def leaveEvent(self, event):
-        self._hide_timer.start()
+        # Make sure the check is running even if the strip was shown some
+        # other way.
+        if not self._hide_timer.isActive():
+            self._hide_timer.start()
         super().leaveEvent(event)
 
     def eventFilter(self, obj, event):
