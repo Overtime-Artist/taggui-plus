@@ -1391,12 +1391,16 @@ class ImageTagsEditor(QDockWidget):
                 proxy_image_index)
             self.image_index = self._group_current_index
             return
-        if save_current_prompt:
-            self.save_natural_language_prompt()
+        # Resolve the next image before saving: saving can make the previous
+        # image stop matching the filter (e.g. clearing its prompt under
+        # `nl:true`), which removes its row and shifts `proxy_image_index` onto
+        # a different image. Source rows are unaffected by filtering.
         next_image_index = self.proxy_image_list_model.mapToSource(
             proxy_image_index)
-        image: Image = self.proxy_image_list_model.data(
-            proxy_image_index, Qt.ItemDataRole.UserRole)
+        if save_current_prompt:
+            self.save_natural_language_prompt()
+        image: Image = self.image_list_model.data(
+            next_image_index, Qt.ItemDataRole.UserRole)
         if image is None:
             # No image is shown (e.g. the filter hides every image): show an
             # empty, disabled pane so nothing can be typed into a stale view.
