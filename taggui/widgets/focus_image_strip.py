@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame,
                                QVBoxLayout, QWidget)
 
 from utils.right_click_mixin import RightClickKeepsCurrentMixin
+from utils.settings import DEFAULT_SETTINGS, get_settings
 from widgets.image_viewer import overlay_style_sheet
 
 # Distance from the window's left edge (px) that reveals the strip.
@@ -21,6 +22,9 @@ HIDE_DELAY_MS = 300
 # alone aren't reliable: a fast move past the edge onto another monitor can
 # reveal the strip without it ever receiving Enter/Leave.
 HIDE_POLL_MS = 100
+# With the "show on image change" setting, how long the strip stays open
+# after the last change (before the usual HIDE_DELAY_MS).
+PEEK_DURATION_MS = 1200
 
 
 class _ThumbnailDelegate(QStyledItemDelegate):
@@ -147,6 +151,9 @@ class FocusImageStrip(QFrame):
         self._hide_timer.setInterval(HIDE_POLL_MS)
         self._hide_timer.timeout.connect(self._hide_if_mouse_away)
         self._away_timer = QElapsedTimer()
+        self._peek_timer = QElapsedTimer()
+        image_list_view.selectionModel().currentChanged.connect(
+            self._on_current_changed)
         window.installEventFilter(self)
         self.refresh_style()
         self.set_image_width(image_width)
@@ -174,6 +181,7 @@ class FocusImageStrip(QFrame):
         """Turn the strip on (focus mode) or off."""
         self._enabled = enabled
         self._hide_timer.stop()
+        self._peek_timer.invalidate()
         self.hide()
         self._trigger_zone.setVisible(enabled)
         if enabled:
@@ -189,10 +197,31 @@ class FocusImageStrip(QFrame):
         self.raise_()
         self._away_timer.invalidate()
         self._hide_timer.start()
+        self._scroll_to_current()
+
+    def _scroll_to_current(self):
         current = self.list_view.currentIndex()
         if current.isValid():
             self.list_view.scrollTo(
                 current, QAbstractItemView.ScrollHint.PositionAtCenter)
+
+    def _on_current_changed(self, current: QModelIndex, _previous):
+        # Optional brief display for keyboard users; never takes focus.
+        if not self._enabled or not current.isValid():
+            return
+        if not get_settings().value(
+                'focus_mode_strip_show_on_image_change',
+                defaultValue=DEFAULT_SETTINGS[
+                    'focus_mode_strip_show_on_image_change'],
+                type=bool):
+            return
+        self._peek_timer.start()
+        if self.isVisible():
+            # Don't move the list under a mouse user who is browsing it.
+            if not self._mouse_is_over():
+                self._scroll_to_current()
+        else:
+            self.reveal()
 
     def _update_geometry(self):
         window = self._window
@@ -220,7 +249,9 @@ class FocusImageStrip(QFrame):
             self._hide_timer.stop()
             return
         # Stay open while a context menu, dialog or mouse drag is in progress.
-        if (self._mouse_is_over()
+        peeking = (self._peek_timer.isValid()
+                   and self._peek_timer.elapsed() < PEEK_DURATION_MS)
+        if (self._mouse_is_over() or peeking
                 or QApplication.activePopupWidget() is not None
                 or QApplication.activeModalWidget() is not None
                 or QApplication.mouseButtons() != Qt.MouseButton.NoButton):

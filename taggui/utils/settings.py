@@ -74,6 +74,10 @@ DEFAULT_SETTINGS = {
     # thumbnails have focus moves focus to the Add Tag input in the Image
     # Tags pane and starts the tag with that character.
     'image_list_auto_focus_add_tag_box': True,
+    # When enabled, the Focus mode image strip briefly appears whenever the
+    # selected image changes (e.g. keyboard navigation). Off by default
+    # because the strip covers part of the image.
+    'focus_mode_strip_show_on_image_change': False,
     'tag_separator': ',',
     'insert_space_after_tag_separator': True,
     'autocomplete_tags': True,

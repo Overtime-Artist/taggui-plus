@@ -389,6 +389,16 @@ class SettingsDialog(QDialog):
         grid_layout.addWidget(type_to_add_tag_check_box, row, 1,
                               Qt.AlignmentFlag.AlignLeft)
         row += 1
+        focus_strip_on_change_check_box = SettingsBigCheckBox(
+            key='focus_mode_strip_show_on_image_change',
+            default=DEFAULT_SETTINGS['focus_mode_strip_show_on_image_change'])
+        grid_layout.addWidget(
+            QLabel('Briefly show image strip in Focus mode when the '
+                   'image changes'),
+            row, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
+        grid_layout.addWidget(focus_strip_on_change_check_box, row, 1,
+                              Qt.AlignmentFlag.AlignLeft)
+        row += 1
         variant_grid_view_check_box = SettingsBigCheckBox(
             key='variant_grid_view_enabled',
             default=DEFAULT_SETTINGS['variant_grid_view_enabled'])
