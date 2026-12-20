@@ -56,6 +56,7 @@ from utils.utils import get_resource_path, pluralize
 from utils.wiki_access import DANBOORU, GELBOORU, is_wiki_enabled
 from widgets.all_tags_editor import AllTagsEditor
 from widgets.auto_captioner import AutoCaptioner
+from widgets.focus_image_strip import FocusImageStrip
 from widgets.image_list import ImageList
 from widgets.image_tags_editor import (ImageTagsEditor,
                                        show_category_assignment_prompt)
@@ -257,6 +258,9 @@ class MainWindow(QMainWindow):
         self.refresh_image_list_font_size()
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea,
                            self.image_list)
+        # Thumbnail list that slides out from the left edge in focus mode.
+        self.focus_image_strip = FocusImageStrip(
+            self, self.image_list.list_view, image_list_image_width)
         self.image_tags_editor = ImageTagsEditor(
             self.image_list_model, self.proxy_image_list_model,
             self.tag_library_model,
@@ -673,6 +677,7 @@ class MainWindow(QMainWindow):
         self._update_focus_caption_button()
         self.image_viewer.set_focus_overlay_enabled(True)
         self.showFullScreen()
+        self.focus_image_strip.set_enabled(True)
 
     def _focus_image_tags_pane(self):
         editor = self.image_tags_editor
@@ -840,6 +845,7 @@ class MainWindow(QMainWindow):
             focus_widget if focus_widget is not None
             and self.isAncestorOf(focus_widget) else None)
         self.image_viewer.set_focus_overlay_enabled(False)
+        self.focus_image_strip.set_enabled(False)
         for action in self._focus_mode_extra_actions:
             self.removeAction(action)
         self._focus_mode_extra_actions = []
@@ -1388,6 +1394,8 @@ class MainWindow(QMainWindow):
             self.refresh_image_list_resolution_badge_style)
         settings_dialog.variant_grid_overlay_settings_changed.connect(
             self.image_viewer.refresh_grid_overlay_style)
+        settings_dialog.variant_grid_overlay_settings_changed.connect(
+            self.focus_image_strip.refresh_style)
         settings_dialog.token_limit_changed.connect(
             self.image_tags_editor.count_tokens)
         settings_dialog.tag_separator_changed.connect(
@@ -1830,6 +1838,7 @@ class MainWindow(QMainWindow):
     @Slot()
     def refresh_image_list_resolution_badge_style(self):
         self.image_list.list_view.refresh_resolution_badge_style()
+        self.focus_image_strip.list_view.viewport().update()
 
     def refresh_pane_title_fonts(self):
         dock_widgets = (self.image_list, self.image_tags_editor,
@@ -1877,6 +1886,7 @@ class MainWindow(QMainWindow):
             defaultValue=DEFAULT_SETTINGS['image_list_image_width'], type=int)
         self.image_list_model.set_image_width(image_list_image_width)
         self.image_list.list_view.refresh_image_width(image_list_image_width)
+        self.focus_image_strip.set_image_width(image_list_image_width)
         self.refresh_image_list_resolution_badge_style()
 
     @Slot()

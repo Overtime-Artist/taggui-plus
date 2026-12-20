@@ -152,6 +152,7 @@ _GENERAL_PREFERENCES_VALIDATORS = {
         _make_int_validator(minimum=0, maximum=100),
     'image_list_show_completion_icon': _validate_bool,
     'image_list_auto_focus_add_tag_box': _validate_bool,
+    'focus_mode_strip_show_on_image_change': _validate_bool,
     'max_image_preview_zoom': _make_int_validator(minimum=1, maximum=100),
     'thumbnail_cache_max_size_mb':
         _make_int_validator(minimum=50, maximum=100000),
@@ -339,7 +340,8 @@ EXPORT_CATEGORIES = {
             'image_list_resolution_badge_font_size',
             'image_list_resolution_badge_transparency',
             'image_list_show_completion_icon',
-            'image_list_auto_focus_add_tag_box', 'max_image_preview_zoom',
+            'image_list_auto_focus_add_tag_box',
+            'focus_mode_strip_show_on_image_change', 'max_image_preview_zoom',
             'thumbnail_cache_max_size_mb', 'background_thumbnail_caching',
             'default_batch_reorder',
             'tag_separator',
