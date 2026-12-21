@@ -22,6 +22,7 @@ from utils.image import Image, build_caption_text, parse_caption_text
 from utils.settings import DEFAULT_SETTINGS, get_settings
 from utils.thumbnail_cache import (evict_to_limit, get_cache_path,
                                    mark_thumbnail_used, save_thumbnail)
+from utils.token_count import cache_token_counts, count_tokens
 from utils.utils import get_confirmation_dialog_reply, pluralize
 
 UNDO_STACK_SIZE = 32
@@ -938,25 +939,26 @@ class ImageListModel(QAbstractListModel):
             return QSize(self.image_list_image_width,
                          int(self.image_list_image_width * height / width))
 
-    def _build_sort_key(self, sort_by: str, sort_order: str):
-        """Return (key_func, reverse) for sorting a list of Image objects."""
+    def _build_sort_key(self, sort_by: str, sort_order: str,
+                        images: list[Image] = ()):
+        """Return (key_func, reverse) for sorting a list of Image objects.
+        `images` are the ones that will be sorted, so their token counts can
+        be computed together up front."""
         reverse = (sort_order == SortOrder.DESCENDING)
         file_stat_by_path = {}
-        token_count_by_path = {}
+        if sort_by == ImageListSortBy.TOKEN_COUNT and self.tokenizer:
+            cache_token_counts(self.tokenizer, (
+                build_caption_text(image.tags, image.natural_language_prompt,
+                                   self.tag_separator)
+                for image in images))
 
         def get_token_count(image: Image):
             if self.tokenizer is None:
                 return 0
-            token_count = token_count_by_path.get(image.path)
-            if token_count is not None:
-                return token_count
             caption = build_caption_text(image.tags,
                                          image.natural_language_prompt,
                                          self.tag_separator)
-            # Subtract 2 for the `<|startoftext|>` and `<|endoftext|>` tokens.
-            token_count = len(self.tokenizer(caption).input_ids) - 2
-            token_count_by_path[image.path] = token_count
-            return token_count
+            return count_tokens(self.tokenizer, caption)
 
         def get_file_stat(image: Image):
             file_stat = file_stat_by_path.get(image.path)
@@ -1004,7 +1006,8 @@ class ImageListModel(QAbstractListModel):
     def sort_images(self, sort_by: str, sort_order: str):
         if len(self.images) <= 1:
             return
-        get_sort_key, reverse = self._build_sort_key(sort_by, sort_order)
+        get_sort_key, reverse = self._build_sort_key(sort_by, sort_order,
+                                                     self.images)
         sorted_images = sorted(self.images, key=get_sort_key, reverse=reverse)
         if sorted_images == self.images:
             return
@@ -1017,7 +1020,8 @@ class ImageListModel(QAbstractListModel):
         images = self._pending_images
         self._pending_images = []
         if len(images) > 1:
-            get_sort_key, reverse = self._build_sort_key(sort_by, sort_order)
+            get_sort_key, reverse = self._build_sort_key(sort_by, sort_order,
+                                                         images)
             images.sort(key=get_sort_key, reverse=reverse)
         self.beginResetModel()
         self.images = images

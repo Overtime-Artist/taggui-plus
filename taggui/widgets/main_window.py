@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 import shiboken6
+from pyparsing import ParseException
 from PySide6.QtCore import (QEvent, QEventLoop, QItemSelectionModel,
                             QKeyCombination, QModelIndex,
                             QObject, QPoint, QRunnable, QThreadPool, QTimer,
@@ -2254,6 +2255,22 @@ class MainWindow(QMainWindow):
     @Slot()
     def set_image_list_filter(self):
         filter_ = self.image_list.filter_line_edit.parse_filter_text()
+        filter_text = self.image_list.filter_line_edit.text()
+        if filter_text != getattr(self, '_all_tags_filter_text', None):
+            # The filter was cleared or edited by hand, so it no longer holds
+            # the clicked All Tags filter tags. A valid typed filter becomes
+            # the part Ctrl+click adds to.
+            all_tags_list = self.all_tags_editor.all_tags_list
+            all_tags_list.reset_filter_terms(
+                filter_text.strip() if filter_ is not None else '')
+            if filter_ is not None:
+                # Drop highlights of tags that are no longer filter terms, so
+                # the next Ctrl+click doesn't add them back.
+                all_tags_list.suppress_filter_on_selection_change = True
+                try:
+                    all_tags_list.selectionModel().clearSelection()
+                finally:
+                    all_tags_list.suppress_filter_on_selection_change = False
         current_index = self.image_list.list_view.currentIndex()
         current_image = (current_index.data(Qt.ItemDataRole.UserRole)
                          if current_index.isValid() else None)
@@ -2680,32 +2697,72 @@ class MainWindow(QMainWindow):
         self.image_tags_editor.gelbooru_wiki_requested.connect(
             self.show_gelbooru_wiki_dialog)
 
-    @Slot(list)
-    def set_image_list_filter_text(self, selected_tags: list[str]):
+    @staticmethod
+    def _tag_filter_term(tag: str) -> str:
+        # `*` and `?` are wildcards in the filter; escape them with a
+        # backslash (shown as `\\?` inside quotes). `[` has no backslash
+        # escape, so it becomes `[[]`.
+        literal_tag = ''.join('\\' + character if character in '*?'
+                              else '[[]' if character == '['
+                              else character
+                              for character in tag)
+        escaped_tag = (literal_tag.replace('\\', '\\\\')
+                       .replace('"', r'\"')
+                       .replace("'", r"\'"))
+        return f'tag:"{escaped_tag}"'
+
+    def _parses_as_image_filter(self, text: str):
+        """Return the parsed Images filter for `text`, or None if invalid."""
+        parser = self.image_list.filter_line_edit.filter_text_parser
+        try:
+            return parser.parse_string(text, parse_all=True).as_list()[0]
+        except ParseException:
+            return None
+
+    def _needs_brackets(self, filter_text: str) -> bool:
+        """Whether `filter_text` must be bracketed before joining another
+        term to it (it combines terms and isn't already one bracketed
+        group)."""
+        if (filter_text.startswith('(') and filter_text.endswith(')')
+                and self._parses_as_image_filter(filter_text[1:-1])
+                is not None):
+            return False
+        parsed = self._parses_as_image_filter(filter_text)
+        if not isinstance(parsed, list):
+            return parsed is None
+        return parsed[0] == 'NOT' or (len(parsed) >= 3
+                                      and parsed[1] in ('AND', 'OR'))
+
+    @Slot(str, list)
+    def set_image_list_filter_text(self, base_text: str,
+                                   terms: list[tuple[str, str]]):
         """
-        Construct and set the image list filter text from the selected tags in
-        the all tags list.
+        Construct and set the image list filter text from the hand-typed
+        `base_text` and the (logic, tag) terms clicked in the All Tags list.
+        Each tag is joined with the logic chosen when it was added; the part
+        before it is bracketed when the logic changes so it keeps its meaning.
         """
-        if not selected_tags:
+        filter_text = base_text.strip()
+        bracket_before_next = bool(filter_text) and self._needs_brackets(
+            filter_text)
+        previous_logic = None
+        for logic, tag in terms:
+            term = self._tag_filter_term(tag)
+            if not filter_text:
+                filter_text = term
+                continue
+            if bracket_before_next or (previous_logic is not None
+                                       and logic != previous_logic):
+                filter_text = f'({filter_text})'
+            filter_text = f'{filter_text} {logic} {term}'
+            previous_logic = logic
+            bracket_before_next = False
+        self._all_tags_filter_text = filter_text
+        if filter_text:
+            self.image_list.filter_line_edit.setText(filter_text)
+        else:
             # The last selected tag was deselected: stop filtering by it.
             self.image_list.filter_line_edit.clear()
-            return
-        escaped_selected_tags = []
-        for selected_tag in selected_tags:
-            # `*` and `?` are wildcards in the filter; escape them with a
-            # backslash (shown as `\\?` inside quotes). `[` has no backslash
-            # escape, so it becomes `[[]`.
-            literal_tag = ''.join('\\' + character if character in '*?'
-                                  else '[[]' if character == '['
-                                  else character
-                                  for character in selected_tag)
-            escaped_selected_tag = (literal_tag.replace('\\', '\\\\')
-                                    .replace('"', r'\"')
-                                    .replace("'", r"\'"))
-            escaped_selected_tags.append(f'tag:"{escaped_selected_tag}"')
-        filter_logic = self.all_tags_editor.filter_logic_combo_box.currentText()
-        filter_text = f' {filter_logic} '.join(escaped_selected_tags)
-        self.image_list.filter_line_edit.setText(filter_text)
 
     @Slot(str)
     def add_tag_to_selected_images(self, tag: str):

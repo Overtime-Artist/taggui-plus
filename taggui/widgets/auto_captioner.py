@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QDockWidget,
                                QFormLayout,
                                QFrame, QHBoxLayout, QLabel, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton,
-                               QScrollArea, QVBoxLayout, QWidget)
+                               QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from auto_captioning.auto_captioning_model import release_memory
 from auto_captioning.captioning_thread import (CaptioningThread,
@@ -25,6 +25,8 @@ from auto_captioning.models.pixai_tagger import (PixAiTagger,
                                                  supports_precision_selection)
 from auto_captioning.models_list import MODELS, get_model_class
 from dialogs.caption_multiple_images_dialog import CaptionMultipleImagesDialog
+from dialogs.expanded_text_dialog import (ExpandedTextDialog, ExpandLabel,
+                                          open_expanded_text_dialog)
 from models.image_list_model import ImageListModel
 from models.tag_library_model import TagLibraryModel
 from utils.big_widgets import TallPushButton
@@ -54,6 +56,16 @@ def set_text_edit_height(text_edit: QPlainTextEdit, line_count: int):
                  + document.documentMargin() * 2
                  + text_edit.frameWidth() * 2)
     text_edit.setFixedHeight(height)
+
+
+def make_expand_label(text: str, text_edit: QPlainTextEdit,
+                      title: str) -> ExpandLabel:
+    """A text box's label that edits the box in a larger window when
+    clicked."""
+    label = ExpandLabel(text)
+    label.clicked.connect(lambda: open_expanded_text_dialog(
+        text_edit.window(), title, text_edit))
+    return label
 
 
 # Matches a trailing probability suffix such as " (1.00)" or " (0.97)" that the
@@ -257,8 +269,10 @@ class CaptionSettingsForm(QVBoxLayout):
         ignore_system_prompt_layout.addWidget(
             self.ignore_system_prompt_check_box)
         basic_settings_form.addRow('Model', self.model_combo_box)
-        self.prompt_label = QLabel('Prompt')
-        basic_settings_form.addRow(self.prompt_label, self.prompt_text_edit)
+        self.prompt_label = make_expand_label('Prompt', self.prompt_text_edit,
+                                              'Prompt')
+        basic_settings_form.addRow(self.prompt_label,
+                                   self.prompt_text_edit)
         # The rows below the "Ignore LM Studio's system prompt" row go in a
         # separate form, with that row between the two forms rather than in
         # one. Its label wraps, and a `QFormLayout` can lay out a wrapping
@@ -314,8 +328,10 @@ class CaptionSettingsForm(QVBoxLayout):
             QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         self.tags_to_exclude_text_edit = SettingsPlainTextEdit(
             key='wd_tagger_tags_to_exclude')
-        tag_filters_form.addRow('Tag filters',
-                                self.tags_to_exclude_text_edit)
+        tag_filters_form.addRow(
+            make_expand_label('Tag filters', self.tags_to_exclude_text_edit,
+                              'Tag Filters'),
+            self.tags_to_exclude_text_edit)
         set_text_edit_height(self.tags_to_exclude_text_edit, 4)
         wd_tagger_settings_form.addRow('Show probabilities',
                                        self.show_probabilities_check_box)
@@ -822,7 +838,20 @@ class AutoCaptioner(QDockWidget):
         self.console_text_edit = QPlainTextEdit()
         set_text_edit_height(self.console_text_edit, 4)
         self.console_text_edit.setReadOnly(True)
-        self.console_text_edit.hide()
+        # The results box and its Expand button, hidden until there are
+        # results to show.
+        self.console_container = QWidget()
+        console_layout = QVBoxLayout(self.console_container)
+        console_layout.setContentsMargins(0, 0, 0, 0)
+        console_label = ExpandLabel('Results')
+        console_label.clicked.connect(self.show_console_dialog)
+        console_layout.addWidget(console_label)
+        console_layout.addWidget(self.console_text_edit)
+        # Don't let the label take up spare height in a tall pane.
+        self.console_container.setSizePolicy(QSizePolicy.Policy.Preferred,
+                                             QSizePolicy.Policy.Fixed)
+        self.console_container.hide()
+        self.console_dialog: ExpandedTextDialog | None = None
         # Color tags shown in the preview using their tag library category
         # colors, matching how tags are colored elsewhere in the app.
         self.tag_color_highlighter = TagColorHighlighter(
@@ -837,7 +866,7 @@ class AutoCaptioner(QDockWidget):
         layout.addWidget(self.start_cancel_button)
         layout.addWidget(self.unload_model_button)
         layout.addWidget(self.progress_bar)
-        layout.addWidget(self.console_text_edit)
+        layout.addWidget(self.console_container)
         self.caption_settings_form = CaptionSettingsForm()
         layout.addLayout(self.caption_settings_form)
         scroll_area = QScrollArea()
@@ -1028,6 +1057,32 @@ class AutoCaptioner(QDockWidget):
         threading.Thread(target=unload, name='lm-studio-unload',
                          daemon=False).start()
 
+    @Slot()
+    def show_console_dialog(self):
+        """Show the results box in a larger window that keeps updating."""
+        if self.console_dialog is not None:
+            self.console_dialog.raise_()
+            self.console_dialog.activateWindow()
+            return
+
+        def add_tag_colors(document):
+            highlighter = TagColorHighlighter(document, self.tag_library_model)
+            self.tag_library_model.categories_changed.connect(
+                highlighter.rehighlight)
+            self.tag_library_model.modelReset.connect(highlighter.rehighlight)
+
+        dialog = ExpandedTextDialog(self.window(), 'Auto-Captioner Results',
+                                    self.console_text_edit, editable=False,
+                                    decorate_document=add_tag_colors)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.destroyed.connect(self._forget_console_dialog)
+        self.console_dialog = dialog
+        dialog.show()
+
+    @Slot()
+    def _forget_console_dialog(self):
+        self.console_dialog = None
+
     @Slot(str)
     def update_console_text_edit(self, text: str):
         # '\x1b[A' is the ANSI escape sequence for moving the cursor up.
@@ -1037,8 +1092,8 @@ class AutoCaptioner(QDockWidget):
         text = text.strip()
         if not text:
             return
-        if self.console_text_edit.isHidden():
-            self.console_text_edit.show()
+        if self.console_container.isHidden():
+            self.console_container.show()
         if self.replace_last_console_text_edit_block:
             self.replace_last_console_text_edit_block = False
             # Select and remove the last block of text.

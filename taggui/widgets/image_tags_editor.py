@@ -20,6 +20,7 @@ from utils.right_click_mixin import RightClickKeepsCurrentMixin
 from utils.settings import DEFAULT_SETTINGS, get_settings, get_tag_separator
 from utils.settings_widgets import FocusedScrollComboBox, SettingsComboBox
 from utils.text_edit_item_delegate import TextEditItemDelegate
+from utils.token_count import count_tokens
 from utils.utils import get_confirmation_dialog_reply
 from utils.wiki_access import DANBOORU, GELBOORU, is_wiki_enabled
 from widgets.image_list import ImageList
@@ -1256,8 +1257,7 @@ class ImageTagsEditor(QDockWidget):
             self.image_tag_list_model.stringList(),
             self.natural_language_text_edit.toPlainText(),
             self.tag_separator)
-        # Subtract 2 for the `<|startoftext|>` and `<|endoftext|>` tokens.
-        caption_token_count = len(self.tokenizer(caption).input_ids) - 2
+        caption_token_count = count_tokens(self.tokenizer, caption)
         settings = get_settings()
         token_limit = settings.value(
             'image_tags_token_limit',

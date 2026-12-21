@@ -3,13 +3,16 @@ import re
 import time
 
 from PySide6.QtCore import (QBuffer, QByteArray, QEvent, QIODevice, QMimeData,
-                            Qt, QTimer, QUrl, Slot)
-from PySide6.QtGui import (QColor, QFontMetrics, QPainter, QPainterPath,
-                           QPalette, QPixmap, QStandardItem,
-                           QStandardItemModel, QTextCursor)
+                            Qt, QTimer, QUrl, Signal, Slot)
+from PySide6.QtGui import (QColor, QFontMetrics, QIcon, QKeySequence,
+                           QPainter, QPainterPath, QPalette, QPixmap,
+                           QShortcut, QStandardItem, QStandardItemModel,
+                           QTextCursor)
 from PySide6.QtWidgets import (QApplication, QCompleter, QDialog, QHBoxLayout,
                                QLabel, QLineEdit, QProgressBar, QPushButton,
                                QStackedWidget, QTextBrowser, QVBoxLayout)
+
+from dialogs.find_bar import FindBar
 
 # Worker threads still busy with a network request when a wiki dialog closes.
 # Waiting for them would freeze the whole app until the request times out, so
@@ -107,9 +110,22 @@ class ChipAwareTextBrowser(QTextBrowser):
     selected and copied like ordinary text without changing how they look.
     """
 
+    # Asks the dialog to open its find bar (from the right-click menu).
+    find_requested = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self._image_text_by_source = {}
+
+    def contextMenuEvent(self, event):
+        menu = self.createStandardContextMenu(event.pos())
+        menu.addSeparator()
+        find_action = menu.addAction(
+            QIcon.fromTheme(QIcon.ThemeIcon.EditFind), 'Find in Page')
+        find_action.setShortcut(QKeySequence('Ctrl+F'))
+        find_action.triggered.connect(self.find_requested)
+        menu.exec(event.globalPos())
+        menu.deleteLater()
 
     def register_image_text(self, source: str, text: str):
         """Remember that the chip image at ``source`` displays ``text``."""
@@ -523,6 +539,12 @@ class BaseWikiDialog(QDialog):
         self.hover_status_label.hide()
         self.content_browser.installEventFilter(self)
 
+        self.find_bar = FindBar(self.content_browser)
+        self.content_browser.find_requested.connect(self.find_bar.open_bar)
+        QShortcut(QKeySequence('Ctrl+F'), self, self.find_bar.open_bar)
+        QShortcut(QKeySequence('F3'), self, self.find_bar.find_next)
+        QShortcut(QKeySequence('Shift+F3'), self, self.find_bar.find_previous)
+
         layout = QVBoxLayout(self)
         layout.addLayout(nav_layout)
         layout.addWidget(self.status_stack)
@@ -757,6 +779,8 @@ class BaseWikiDialog(QDialog):
         fmt.setTopMargin(2)
         fmt.setBottomMargin(16)
         doc.rootFrame().setFrameFormat(fmt)
+        if hasattr(self, 'find_bar'):
+            self.find_bar.refresh()
 
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
