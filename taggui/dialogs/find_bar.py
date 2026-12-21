@@ -1,4 +1,4 @@
-from PySide6.QtCore import QEvent, QPointF, QSize, Qt, Slot
+from PySide6.QtCore import QEvent, QPointF, QRect, QSize, Qt, Slot
 from PySide6.QtGui import (QColor, QIcon, QPainter, QPainterPath, QPen,
                            QPixmap, QTextCharFormat, QTextCursor,
                            QTextDocument)
@@ -177,10 +177,18 @@ class FindBar(QFrame):
 
     @Slot()
     def _search(self):
-        """Find every match of the typed text, making the first one at or
-        below the top of the view current."""
+        """Find every match of the typed text. The first match already in
+        view becomes current so the page doesn't move; otherwise the first
+        one below the top of the view is scrolled to."""
         self._find_matches()
         if self.matches:
+            visible_index = next(
+                (index for index, match in enumerate(self.matches)
+                 if self._is_in_view(match)), None)
+            if visible_index is not None:
+                self.current_index = visible_index
+                self._show_matches(scroll=False)
+                return
             top_position = self.browser.cursorForPosition(
                 self.browser.viewport().rect().topLeft()).position()
             self.current_index = next(
@@ -274,13 +282,31 @@ class FindBar(QFrame):
         if scroll and current is not None:
             self._scroll_to(current)
 
+    def _match_rect(self, match: QTextCursor) -> QRect:
+        """The match's area in viewport coordinates."""
+        start = QTextCursor(match)
+        start.setPosition(match.selectionStart())
+        end = QTextCursor(match)
+        end.setPosition(match.selectionEnd())
+        return (self.browser.cursorRect(start)
+                .united(self.browser.cursorRect(end)))
+
+    def _is_in_view(self, match: QTextCursor) -> bool:
+        """Whether the match is fully on screen and not covered by the bar."""
+        rect = self._match_rect(match)
+        viewport = self.browser.viewport()
+        bar_rect = QRect(viewport.mapFrom(self.browser,
+                                          self.geometry().topLeft()),
+                         self.size())
+        return (rect.top() >= 0 and rect.bottom() <= viewport.height()
+                and not rect.intersects(bar_rect))
+
     def _scroll_to(self, cursor: QTextCursor):
         """Scroll the match into view, centring it if it is hidden off screen
         or behind the bar."""
-        rect = self.browser.cursorRect(cursor)
-        viewport_height = self.browser.viewport().height()
-        hidden_above = rect.top() < self.geometry().bottom()
-        if hidden_above or rect.bottom() > viewport_height:
+        if not self._is_in_view(cursor):
+            rect = self._match_rect(cursor)
+            viewport_height = self.browser.viewport().height()
             scroll_bar = self.browser.verticalScrollBar()
             scroll_bar.setValue(scroll_bar.value() + rect.center().y()
                                 - viewport_height // 2)
