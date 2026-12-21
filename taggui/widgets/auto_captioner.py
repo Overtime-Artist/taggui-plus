@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QDockWidget,
                                QFormLayout,
                                QFrame, QHBoxLayout, QLabel, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton,
-                               QScrollArea, QVBoxLayout, QWidget)
+                               QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from auto_captioning.auto_captioning_model import release_memory
 from auto_captioning.captioning_thread import (CaptioningThread,
@@ -847,6 +847,9 @@ class AutoCaptioner(QDockWidget):
         console_label.clicked.connect(self.show_console_dialog)
         console_layout.addWidget(console_label)
         console_layout.addWidget(self.console_text_edit)
+        # Don't let the label take up spare height in a tall pane.
+        self.console_container.setSizePolicy(QSizePolicy.Policy.Preferred,
+                                             QSizePolicy.Policy.Fixed)
         self.console_container.hide()
         self.console_dialog: ExpandedTextDialog | None = None
         # Color tags shown in the preview using their tag library category

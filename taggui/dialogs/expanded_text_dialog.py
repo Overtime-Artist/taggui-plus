@@ -33,7 +33,7 @@ class ExpandLabel(QLabel):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         # Keep the clickable area to the text, not the whole row width.
         self.setSizePolicy(QSizePolicy.Policy.Maximum,
-                           QSizePolicy.Policy.Preferred)
+                           QSizePolicy.Policy.Fixed)
 
     def _set_underline(self, underline: bool):
         font = self.font()
