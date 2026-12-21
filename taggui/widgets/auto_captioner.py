@@ -25,7 +25,7 @@ from auto_captioning.models.pixai_tagger import (PixAiTagger,
                                                  supports_precision_selection)
 from auto_captioning.models_list import MODELS, get_model_class
 from dialogs.caption_multiple_images_dialog import CaptionMultipleImagesDialog
-from dialogs.expanded_text_dialog import (ExpandedTextDialog,
+from dialogs.expanded_text_dialog import (ExpandedTextDialog, ExpandLabel,
                                           open_expanded_text_dialog)
 from models.image_list_model import ImageListModel
 from models.tag_library_model import TagLibraryModel
@@ -58,20 +58,14 @@ def set_text_edit_height(text_edit: QPlainTextEdit, line_count: int):
     text_edit.setFixedHeight(height)
 
 
-def make_expandable_label_row(label: QLabel, text_edit: QPlainTextEdit,
-                              title: str) -> QWidget:
-    """A text box's label with an Expand button that edits the box in a
-    larger window."""
-    row = QWidget()
-    layout = QHBoxLayout(row)
-    layout.setContentsMargins(0, 0, 0, 0)
-    layout.addWidget(label)
-    layout.addStretch()
-    expand_button = QPushButton('Expand')
-    expand_button.clicked.connect(lambda: open_expanded_text_dialog(
+def make_expand_label(text: str, text_edit: QPlainTextEdit,
+                      title: str) -> ExpandLabel:
+    """A text box's label that edits the box in a larger window when
+    clicked."""
+    label = ExpandLabel(text)
+    label.clicked.connect(lambda: open_expanded_text_dialog(
         text_edit.window(), title, text_edit))
-    layout.addWidget(expand_button)
-    return row
+    return label
 
 
 # Matches a trailing probability suffix such as " (1.00)" or " (0.97)" that the
@@ -275,10 +269,9 @@ class CaptionSettingsForm(QVBoxLayout):
         ignore_system_prompt_layout.addWidget(
             self.ignore_system_prompt_check_box)
         basic_settings_form.addRow('Model', self.model_combo_box)
-        self.prompt_label = QLabel('Prompt')
-        self.prompt_label_row = make_expandable_label_row(
-            self.prompt_label, self.prompt_text_edit, 'Prompt')
-        basic_settings_form.addRow(self.prompt_label_row,
+        self.prompt_label = make_expand_label('Prompt', self.prompt_text_edit,
+                                              'Prompt')
+        basic_settings_form.addRow(self.prompt_label,
                                    self.prompt_text_edit)
         # The rows below the "Ignore LM Studio's system prompt" row go in a
         # separate form, with that row between the two forms rather than in
@@ -336,9 +329,8 @@ class CaptionSettingsForm(QVBoxLayout):
         self.tags_to_exclude_text_edit = SettingsPlainTextEdit(
             key='wd_tagger_tags_to_exclude')
         tag_filters_form.addRow(
-            make_expandable_label_row(QLabel('Tag filters'),
-                                      self.tags_to_exclude_text_edit,
-                                      'Tag Filters'),
+            make_expand_label('Tag filters', self.tags_to_exclude_text_edit,
+                              'Tag Filters'),
             self.tags_to_exclude_text_edit)
         set_text_edit_height(self.tags_to_exclude_text_edit, 4)
         wd_tagger_settings_form.addRow('Show probabilities',
@@ -592,7 +584,7 @@ class CaptionSettingsForm(QVBoxLayout):
     def show_settings_for_model(self, model_id: str):
         wd_tagger_widgets = [self.wd_tagger_settings_form_container]
         non_wd_tagger_widgets = [
-            self.prompt_label_row,
+            self.prompt_label,
             self.prompt_text_edit,
             self.caption_start_label,
             self.caption_start_line_edit,
@@ -851,12 +843,9 @@ class AutoCaptioner(QDockWidget):
         self.console_container = QWidget()
         console_layout = QVBoxLayout(self.console_container)
         console_layout.setContentsMargins(0, 0, 0, 0)
-        console_expand_row = QHBoxLayout()
-        console_expand_row.addStretch()
-        console_expand_button = QPushButton('Expand')
-        console_expand_button.clicked.connect(self.show_console_dialog)
-        console_expand_row.addWidget(console_expand_button)
-        console_layout.addLayout(console_expand_row)
+        console_label = ExpandLabel('Results')
+        console_label.clicked.connect(self.show_console_dialog)
+        console_layout.addWidget(console_label)
         console_layout.addWidget(self.console_text_edit)
         self.console_container.hide()
         self.console_dialog: ExpandedTextDialog | None = None

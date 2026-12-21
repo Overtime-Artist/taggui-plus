@@ -1,9 +1,10 @@
 from collections.abc import Callable
 
-from PySide6.QtCore import Qt, Slot
+from PySide6.QtCore import Qt, Signal, Slot
 from PySide6.QtGui import QTextCursor, QTextDocument
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QPlainTextEdit,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QLabel,
+                               QPlainTextEdit, QSizePolicy, QVBoxLayout,
+                               QWidget)
 
 from utils.settings import get_settings
 
@@ -19,6 +20,40 @@ def _common_prefix_length(first: str, second: str) -> int:
         else:
             high = middle - 1
     return low
+
+
+class ExpandLabel(QLabel):
+    """A text box's label that opens the box in a larger window when clicked.
+    Shows a hand cursor and underlines itself on hover."""
+
+    clicked = Signal()
+
+    def __init__(self, text: str):
+        super().__init__(text)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        # Keep the clickable area to the text, not the whole row width.
+        self.setSizePolicy(QSizePolicy.Policy.Maximum,
+                           QSizePolicy.Policy.Preferred)
+
+    def _set_underline(self, underline: bool):
+        font = self.font()
+        font.setUnderline(underline)
+        self.setFont(font)
+
+    def enterEvent(self, event):
+        self._set_underline(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._set_underline(False)
+        super().leaveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if (event.button() == Qt.MouseButton.LeftButton
+                and self.rect().contains(event.position().toPoint())):
+            self._set_underline(False)
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
 
 
 class ExpandedTextDialog(QDialog):
