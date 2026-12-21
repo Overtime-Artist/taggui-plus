@@ -113,20 +113,22 @@ class FindBar(QFrame):
         if self.isHidden():
             return
         current = self._current_match()
+        # Closing must not scroll the view (like Chromium). Focus moves to the
+        # browser before hiding, because hiding the focused line edit makes Qt
+        # tab into the browser, which scrolls to its first visible link.
+        vertical = self.browser.verticalScrollBar()
+        horizontal = self.browser.horizontalScrollBar()
+        positions = vertical.value(), horizontal.value()
+        self.browser.setFocus()
         self.hide()
         self.matches = []
         self.current_index = -1
         self._searched_text = None
         self.browser.setExtraSelections([])
         if current is not None:
-            # Selecting the match must not scroll the view (like Chromium).
-            vertical = self.browser.verticalScrollBar()
-            horizontal = self.browser.horizontalScrollBar()
-            positions = vertical.value(), horizontal.value()
             self.browser.setTextCursor(current)
-            vertical.setValue(positions[0])
-            horizontal.setValue(positions[1])
-        self.browser.setFocus()
+        vertical.setValue(positions[0])
+        horizontal.setValue(positions[1])
 
     def _update_icons(self):
         color = self.palette().color(self.foregroundRole())
