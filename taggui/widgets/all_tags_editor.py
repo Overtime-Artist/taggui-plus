@@ -33,7 +33,8 @@ class ClickAction(str, Enum):
 
 
 class AllTagsList(RightClickKeepsCurrentMixin, ElidedToolTipListView):
-    image_list_filter_requested = Signal(list)
+    # The hand-typed base filter text and the (logic, tag) filter terms.
+    image_list_filter_requested = Signal(str, list)
     tag_addition_requested = Signal(str)
     tags_deletion_requested = Signal(list)
     danbooru_wiki_requested = Signal(str)
@@ -45,10 +46,13 @@ class AllTagsList(RightClickKeepsCurrentMixin, ElidedToolTipListView):
         self.setModel(proxy_tag_counter_model)
         self.all_tags_editor = all_tags_editor
         self.suppress_filter_on_selection_change = False
-        # The tags this list last put in the Images filter. Searching can hide
-        # (and so deselect) some of them, so Ctrl+click extends this list
-        # rather than just the visible selection.
-        self.filter_tags: list[str] = []
+        # The Images filter built by clicking tags: `filter_base` is filter
+        # text typed by hand that Ctrl+click adds to, and `filter_terms` are
+        # (logic, tag) pairs, each keeping the logic selected when it was
+        # added. Searching can hide (and so deselect) tags, so Ctrl+click
+        # extends these rather than just the visible selection.
+        self.filter_base = ''
+        self.filter_terms: list[tuple[str, str]] = []
         self.setItemDelegate(TextEditItemDelegate(self))
         # Word wrap is deliberately disabled here: with the All Tags list
         # commonly holding thousands of rows, wrapping forces Qt to recompute
@@ -264,21 +268,39 @@ class AllTagsList(RightClickKeepsCurrentMixin, ElidedToolTipListView):
                         .currentText())
         if click_action != ClickAction.FILTER_IMAGES:
             return
-        selected_tags = [str(tag) for index in self.selectedIndexes()
-                         if (tag := index.data(Qt.ItemDataRole.EditRole))]
+        selected_tags = list(dict.fromkeys(
+            str(tag) for index in self.selectedIndexes()
+            if (tag := index.data(Qt.ItemDataRole.EditRole))))
+        logic = self.all_tags_editor.filter_logic_combo_box.currentText()
         if (QApplication.keyboardModifiers()
                 & Qt.KeyboardModifier.ControlModifier):
             # Keep filter tags hidden by the current search (they're no longer
             # selected) unless this change deselected them.
             deselected_tags = {str(index.data(Qt.ItemDataRole.EditRole))
                                for index in deselected.indexes()}
-            kept_tags = [tag for tag in self.filter_tags
-                         if tag not in deselected_tags]
-            selected_tags = kept_tags + [tag for tag in selected_tags
-                                         if tag not in kept_tags]
-        self.filter_tags = list(dict.fromkeys(selected_tags))
-        # An empty list (last tag deselected) clears the Images filter.
-        self.image_list_filter_requested.emit(list(self.filter_tags))
+            terms = [term for term in self.filter_terms
+                     if term[1] not in deselected_tags]
+            kept_tags = {tag for _, tag in terms}
+            terms += [(logic, tag) for tag in selected_tags
+                      if tag not in kept_tags]
+        else:
+            # A plain click replaces the whole filter, typed part included.
+            self.filter_base = ''
+            terms = [(logic, tag) for tag in selected_tags]
+        self.filter_terms = terms
+        # No base and no terms (last tag deselected) clears the Images filter.
+        self.image_list_filter_requested.emit(self.filter_base, list(terms))
+
+    @property
+    def filter_tags(self) -> list[str]:
+        return [tag for _, tag in self.filter_terms]
+
+    def reset_filter_terms(self, base_text: str = ''):
+        """Forget the clicked filter tags, e.g. when the Images filter was
+        cleared or edited by hand. `base_text` is the hand-typed filter that
+        Ctrl+click should add to."""
+        self.filter_base = base_text
+        self.filter_terms = []
 
     def select_filter_tags(self):
         """Re-highlight the visible filter tags, which the selection loses
