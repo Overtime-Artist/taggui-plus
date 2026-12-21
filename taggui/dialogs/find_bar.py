@@ -119,7 +119,13 @@ class FindBar(QFrame):
         self._searched_text = None
         self.browser.setExtraSelections([])
         if current is not None:
+            # Selecting the match must not scroll the view (like Chromium).
+            vertical = self.browser.verticalScrollBar()
+            horizontal = self.browser.horizontalScrollBar()
+            positions = vertical.value(), horizontal.value()
             self.browser.setTextCursor(current)
+            vertical.setValue(positions[0])
+            horizontal.setValue(positions[1])
         self.browser.setFocus()
 
     def _update_icons(self):
@@ -146,6 +152,12 @@ class FindBar(QFrame):
             if (event.type() == QEvent.Type.Resize
                     and not self.isHidden()):
                 self._reposition()
+            # Escape in the page closes the bar rather than the dialog.
+            if (event.type() == QEvent.Type.KeyPress
+                    and event.key() == Qt.Key.Key_Escape
+                    and not self.isHidden()):
+                self.close_bar()
+                return True
             return False
         if (watched is self.line_edit
                 and event.type() == QEvent.Type.KeyPress):
