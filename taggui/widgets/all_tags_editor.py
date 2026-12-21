@@ -45,6 +45,10 @@ class AllTagsList(RightClickKeepsCurrentMixin, ElidedToolTipListView):
         self.setModel(proxy_tag_counter_model)
         self.all_tags_editor = all_tags_editor
         self.suppress_filter_on_selection_change = False
+        # The tags this list last put in the Images filter. Searching can hide
+        # (and so deselect) some of them, so Ctrl+click extends this list
+        # rather than just the visible selection.
+        self.filter_tags: list[str] = []
         self.setItemDelegate(TextEditItemDelegate(self))
         # Word wrap is deliberately disabled here: with the All Tags list
         # commonly holding thousands of rows, wrapping forces Qt to recompute
@@ -252,18 +256,50 @@ class AllTagsList(RightClickKeepsCurrentMixin, ElidedToolTipListView):
         if reply == QMessageBox.StandardButton.Yes:
             self.tags_deletion_requested.emit(tags)
 
-    def handle_selection_change(self, selected: QItemSelection, _):
+    def handle_selection_change(self, selected: QItemSelection,
+                                deselected: QItemSelection):
         if self.suppress_filter_on_selection_change:
             return
         click_action = (self.all_tags_editor.click_action_combo_box
                         .currentText())
         if click_action != ClickAction.FILTER_IMAGES:
             return
-        selected_tags = [index.data(Qt.ItemDataRole.EditRole)
-                         for index in self.selectedIndexes()]
+        selected_tags = [str(tag) for index in self.selectedIndexes()
+                         if (tag := index.data(Qt.ItemDataRole.EditRole))]
+        if (QApplication.keyboardModifiers()
+                & Qt.KeyboardModifier.ControlModifier):
+            # Keep filter tags hidden by the current search (they're no longer
+            # selected) unless this change deselected them.
+            deselected_tags = {str(index.data(Qt.ItemDataRole.EditRole))
+                               for index in deselected.indexes()}
+            kept_tags = [tag for tag in self.filter_tags
+                         if tag not in deselected_tags]
+            selected_tags = kept_tags + [tag for tag in selected_tags
+                                         if tag not in kept_tags]
+        self.filter_tags = list(dict.fromkeys(selected_tags))
         # An empty list (last tag deselected) clears the Images filter.
-        self.image_list_filter_requested.emit(
-            [tag for tag in selected_tags if tag])
+        self.image_list_filter_requested.emit(list(self.filter_tags))
+
+    def select_filter_tags(self):
+        """Re-highlight the visible filter tags, which the selection loses
+        when a search hides them or the list is reset."""
+        click_action = (self.all_tags_editor.click_action_combo_box
+                        .currentText())
+        if not self.filter_tags or click_action != ClickAction.FILTER_IMAGES:
+            return
+        filter_tags = set(self.filter_tags)
+        model = self.model()
+        selection = QItemSelection()
+        for row in range(model.rowCount()):
+            index = model.index(row, 0)
+            if index.data(Qt.ItemDataRole.EditRole) in filter_tags:
+                selection.select(index, index)
+        self.suppress_filter_on_selection_change = True
+        try:
+            self.selectionModel().select(
+                selection, QItemSelectionModel.SelectionFlag.ClearAndSelect)
+        finally:
+            self.suppress_filter_on_selection_change = False
 
     def selected_tag_for_wiki(self) -> str:
         """Return the single selected tag to look up in the wiki, or '' when
@@ -400,6 +436,7 @@ class AllTagsEditor(QDockWidget):
         # `invalidate()` must be called to force the proxy model to re-sort.
         self.proxy_tag_counter_model.invalidate()
         self.proxy_tag_counter_model.sort(0, sort_order)
+        self.all_tags_list.select_filter_tags()
 
     @Slot()
     def toggle_sort_order(self):
@@ -421,6 +458,7 @@ class AllTagsEditor(QDockWidget):
     def set_filter(self, filter_):
         self.proxy_tag_counter_model.set_filter(
             self.filter_line_edit.parse_filter_text())
+        self.all_tags_list.select_filter_tags()
 
     @Slot()
     def update_tag_count_label(self):

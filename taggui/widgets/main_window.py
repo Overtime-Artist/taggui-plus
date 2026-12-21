@@ -2254,6 +2254,11 @@ class MainWindow(QMainWindow):
     @Slot()
     def set_image_list_filter(self):
         filter_ = self.image_list.filter_line_edit.parse_filter_text()
+        if (self.image_list.filter_line_edit.text()
+                != getattr(self, '_all_tags_filter_text', None)):
+            # The filter was cleared or edited by hand, so it no longer holds
+            # the All Tags filter tags for Ctrl+click to add to.
+            self.all_tags_editor.all_tags_list.filter_tags = []
         current_index = self.image_list.list_view.currentIndex()
         current_image = (current_index.data(Qt.ItemDataRole.UserRole)
                          if current_index.isValid() else None)
@@ -2705,6 +2710,7 @@ class MainWindow(QMainWindow):
             escaped_selected_tags.append(f'tag:"{escaped_selected_tag}"')
         filter_logic = self.all_tags_editor.filter_logic_combo_box.currentText()
         filter_text = f' {filter_logic} '.join(escaped_selected_tags)
+        self._all_tags_filter_text = filter_text
         self.image_list.filter_line_edit.setText(filter_text)
 
     @Slot(str)
