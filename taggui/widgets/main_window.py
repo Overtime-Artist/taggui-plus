@@ -261,7 +261,8 @@ class MainWindow(QMainWindow):
                            self.image_list)
         # Thumbnail list that slides out from the left edge in focus mode.
         self.focus_image_strip = FocusImageStrip(
-            self, self.image_list.list_view, image_list_image_width)
+            self, self.image_list.list_view, image_list_image_width,
+            is_grid_shown=self.image_viewer.is_grid_mode)
         self.image_tags_editor = ImageTagsEditor(
             self.image_list_model, self.proxy_image_list_model,
             self.tag_library_model,

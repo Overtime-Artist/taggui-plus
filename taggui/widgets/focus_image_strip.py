@@ -115,10 +115,13 @@ class FocusImageStrip(QFrame):
     behaves exactly as it does in the Images pane."""
 
     def __init__(self, window: QMainWindow, image_list_view: QListView,
-                 image_width: int):
+                 image_width: int, is_grid_shown=None):
         super().__init__(window)
         self._window = window
         self._image_list_view = image_list_view
+        # Returns True while the preview shows the multi-image grid; the
+        # "show on image change" peek is skipped then.
+        self._is_grid_shown = is_grid_shown
         self._enabled = False
         self.setObjectName('overlayBar')
         self.setAttribute(Qt.WidgetAttribute.WA_NoMousePropagation)
@@ -214,6 +217,16 @@ class FocusImageStrip(QFrame):
                 defaultValue=DEFAULT_SETTINGS[
                     'focus_mode_strip_show_on_image_change'],
                 type=bool):
+            return
+        # currentChanged fires before selectionChanged, so the grid may not
+        # have been entered or left yet. Decide once the selection settles.
+        QTimer.singleShot(0, self._peek_at_current)
+
+    def _peek_at_current(self):
+        if (not self._enabled
+                or not self.list_view.currentIndex().isValid()
+                or (self._is_grid_shown is not None
+                    and self._is_grid_shown())):
             return
         self._peek_timer.start()
         if self.isVisible():
