@@ -7,7 +7,7 @@ from PySide6.QtCore import (QModelIndex, QPoint, QSize, Qt, QTimer, Signal,
                             Slot)
 from PySide6.QtGui import (QColor, QFontMetrics, QSyntaxHighlighter,
                            QTextCharFormat, QTextCursor)
-from PySide6.QtWidgets import (QApplication, QComboBox, QDockWidget,
+from PySide6.QtWidgets import (QComboBox, QDockWidget,
                                QFormLayout,
                                QFrame, QHBoxLayout, QLabel, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton,
@@ -19,8 +19,12 @@ from auto_captioning.captioning_thread import (CaptioningThread,
 from auto_captioning.models.wd_tagger import WdTagger
 from auto_captioning.models.lm_studio import (
     MODEL_ID_PREFIX as LM_STUDIO_MODEL_ID_PREFIX, LmStudioClient,
-    LmStudioError, get_server_settings as get_lm_studio_server_settings,
-    is_lm_studio_model_id, is_unreachable_error)
+    LmStudioError,
+    get_reasoning_by_model as get_lm_studio_reasoning_by_model,
+    get_reasoning_options as get_lm_studio_reasoning_options,
+    get_server_settings as get_lm_studio_server_settings,
+    is_lm_studio_model_id, is_unreachable_error,
+    set_reasoning_for_model as set_lm_studio_reasoning_for_model)
 from auto_captioning.models.pixai_tagger import (PixAiTagger,
                                                  supports_precision_selection)
 from auto_captioning.models_list import MODELS, get_model_class
@@ -34,7 +38,8 @@ from utils.enums import (CaptionDestination, CaptionDevice, CaptionPosition,
                          NaturalLanguagePosition, TaggerPrecision)
 from utils.settings import (DEFAULT_SETTINGS, get_settings, get_tag_separator,
                             get_hidden_model_ids)
-from utils.settings_widgets import (FocusedScrollSettingsComboBox,
+from utils.settings_widgets import (FocusedScrollComboBox,
+                                    FocusedScrollSettingsComboBox,
                                     FocusedScrollSettingsDoubleSpinBox,
                                     FocusedScrollSettingsSpinBox,
                                     SettingsBigCheckBox, SettingsLineEdit,
@@ -184,6 +189,8 @@ class CaptionSettingsForm(QVBoxLayout):
         # Model IDs (with the "LM Studio: " prefix) of the image-capable
         # models last reported by LM Studio.
         self.lm_studio_model_ids: list[str] = []
+        # The thinking settings LM Studio allows for each of those model IDs.
+        self.lm_studio_reasoning_options: dict[str, list[str]] = {}
         self.is_fetching_lm_studio_models = False
         self.lm_studio_models_fetched.connect(self.on_lm_studio_models_fetched)
         # Some environments raise errors other than ImportError when importing
@@ -268,6 +275,12 @@ class CaptionSettingsForm(QVBoxLayout):
         ignore_system_prompt_layout.addWidget(ignore_system_prompt_label)
         ignore_system_prompt_layout.addWidget(
             self.ignore_system_prompt_check_box)
+        # Only shown for LM Studio models whose thinking can be changed, with
+        # the settings LM Studio allows for the selected model.
+        self.reasoning_label = QLabel('Thinking')
+        self.reasoning_combo_box = FocusedScrollComboBox()
+        self.reasoning_combo_box.currentIndexChanged.connect(
+            self.save_reasoning_for_current_model)
         basic_settings_form.addRow('Model', self.model_combo_box)
         self.prompt_label = make_expand_label('Prompt', self.prompt_text_edit,
                                               'Prompt')
@@ -283,6 +296,9 @@ class CaptionSettingsForm(QVBoxLayout):
             QFormLayout.RowWrapPolicy.WrapAllRows)
         lower_basic_settings_form.setFieldGrowthPolicy(
             QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        lower_basic_settings_form.addRow(self.reasoning_label,
+                                         self.reasoning_combo_box)
+        self.lower_basic_settings_form = lower_basic_settings_form
         self.caption_start_label = QLabel('Start caption with')
         lower_basic_settings_form.addRow(self.caption_start_label,
                                          self.caption_start_line_edit)
@@ -368,7 +384,7 @@ class CaptionSettingsForm(QVBoxLayout):
         self.min_new_token_count_spin_box = FocusedScrollSettingsSpinBox(
             key='min_new_tokens', default=1, minimum=1, maximum=999)
         self.max_new_token_count_spin_box = FocusedScrollSettingsSpinBox(
-            key='max_new_tokens', default=100, minimum=1, maximum=999)
+            key='max_new_tokens', default=100, minimum=1, maximum=16384)
         self.beam_count_spin_box = FocusedScrollSettingsSpinBox(
             key='num_beams', default=1, minimum=1, maximum=99)
         self.length_penalty_spin_box = FocusedScrollSettingsDoubleSpinBox(
@@ -507,22 +523,28 @@ class CaptionSettingsForm(QVBoxLayout):
 
         def fetch():
             try:
-                model_keys = client.list_vision_model_keys(timeout=5)
+                models = client.list_vision_models(timeout=5)
             except Exception:
-                model_keys = None
-            self.lm_studio_models_fetched.emit(model_keys)
+                models = None
+            self.lm_studio_models_fetched.emit(models)
 
         threading.Thread(target=fetch, daemon=True).start()
 
     @Slot(object)
-    def on_lm_studio_models_fetched(self, model_keys: list[str] | None):
+    def on_lm_studio_models_fetched(self, models: list[dict] | None):
         self.is_fetching_lm_studio_models = False
         # Keep the previous list if LM Studio could not be reached, so the
         # models stay selectable while LM Studio is starting up. Captioning
         # then explains what is wrong if it is still unreachable.
-        if model_keys is None or not get_lm_studio_server_settings()['enabled']:
+        if models is None or not get_lm_studio_server_settings()['enabled']:
             return
-        model_ids = [f'{LM_STUDIO_MODEL_ID_PREFIX}{key}' for key in model_keys]
+        self.lm_studio_reasoning_options = {
+            f'{LM_STUDIO_MODEL_ID_PREFIX}{model["key"]}':
+                get_lm_studio_reasoning_options(model)
+            for model in models}
+        self.update_reasoning_combo_box(self.model_combo_box.currentText())
+        model_ids = [f'{LM_STUDIO_MODEL_ID_PREFIX}{model["key"]}'
+                     for model in models]
         if model_ids == self.lm_studio_model_ids:
             return
         self.lm_studio_model_ids = model_ids
@@ -624,6 +646,7 @@ class CaptionSettingsForm(QVBoxLayout):
         # TagGUI Plus loads or runs a model don't apply.
         is_lm_studio_model = is_lm_studio_model_id(model_id)
         self.ignore_system_prompt_container.setVisible(is_lm_studio_model)
+        self.update_reasoning_combo_box(model_id)
         self.device_label.setVisible(not is_lm_studio_model)
         self.device_combo_box.setVisible(not is_lm_studio_model)
         for row in (self.bad_forced_words_form, self.bad_forced_words_line,
@@ -671,12 +694,42 @@ class CaptionSettingsForm(QVBoxLayout):
             'Hide Advanced Settings' if self.advanced_settings_shown
             else 'Show Advanced Settings')
 
+    def update_reasoning_combo_box(self, model_id: str):
+        """Fill the Thinking dropdown with the settings LM Studio allows for
+        the selected model, and hide it if there is no choice to make."""
+        model_id = model_id.strip()
+        options = (self.lm_studio_reasoning_options.get(model_id, [])
+                   if is_lm_studio_model_id(model_id) else [])
+        self.lower_basic_settings_form.setRowVisible(self.reasoning_combo_box,
+                                                     len(options) > 1)
+        if len(options) <= 1:
+            return
+        chosen_option = get_lm_studio_reasoning_by_model().get(model_id)
+        if chosen_option not in options:
+            # Thinking makes every caption much slower, so it starts off.
+            chosen_option = 'off' if 'off' in options else options[0]
+        self.reasoning_combo_box.blockSignals(True)
+        self.reasoning_combo_box.clear()
+        for option in options:
+            self.reasoning_combo_box.addItem(option.capitalize(), option)
+        self.reasoning_combo_box.setCurrentIndex(options.index(chosen_option))
+        self.reasoning_combo_box.blockSignals(False)
+
+    @Slot()
+    def save_reasoning_for_current_model(self):
+        option = self.reasoning_combo_box.currentData()
+        model_id = self.model_combo_box.currentText().strip()
+        if option and is_lm_studio_model_id(model_id):
+            set_lm_studio_reasoning_for_model(model_id, option)
+
     def get_caption_settings(self) -> dict:
         return {
             'model_id': self.model_combo_box.currentText(),
             'prompt': self.prompt_text_edit.toPlainText(),
             'ignore_system_prompt':
                 self.ignore_system_prompt_check_box.isChecked(),
+            'lm_studio_reasoning': get_lm_studio_reasoning_by_model().get(
+                self.model_combo_box.currentText().strip()),
             'caption_start': self.caption_start_line_edit.text(),
             'caption_destination':
                 self.caption_destination_combo_box.currentText(),
@@ -791,6 +844,8 @@ class AutoCaptioner(QDockWidget):
     # progress, changes (used by the focus mode caption button).
     caption_button_state_changed = Signal()
     caption_generated = Signal(QModelIndex, str, list, str)
+    # The unloaded instance IDs, or the `LmStudioError` if unloading failed.
+    lm_studio_unload_finished = Signal(object)
 
     def __init__(self, image_list_model: ImageListModel,
                  image_list: ImageList,
@@ -814,6 +869,11 @@ class AutoCaptioner(QDockWidget):
         # Whether a model in LM Studio was used for captioning since its
         # models were last unloaded (see `lm_studio.py`).
         self.lm_studio_was_used = False
+        self.is_unloading_lm_studio = False
+        # The thread unloading LM Studio's models after "Unload model" was
+        # clicked, waited for before a built-in model loads.
+        self.lm_studio_unload_thread: threading.Thread | None = None
+        self.lm_studio_unload_finished.connect(self.on_lm_studio_unload_finished)
         self.current_caption_destination: str | None = None
         # Whether the last block of text in the console text edit should be
         # replaced with the next block of text that is outputted.
@@ -985,7 +1045,8 @@ class AutoCaptioner(QDockWidget):
                        else 'Start Auto-Captioning')
         self.set_start_cancel_button_text(button_text)
         # Disable unloading while a model is actively being used.
-        self.unload_model_button.setEnabled(not is_captioning)
+        self.unload_model_button.setEnabled(
+            not is_captioning and not self.is_unloading_lm_studio)
 
     @Slot()
     def unload_model(self):
@@ -1016,22 +1077,50 @@ class AutoCaptioner(QDockWidget):
             self.unload_lm_studio_models()
 
     def unload_lm_studio_models(self):
+        """Unload LM Studio's models in a background thread. LM Studio only
+        answers once a model has been unloaded, which can take several
+        seconds for a large model, so waiting here would freeze the window."""
+        if self.is_unloading_lm_studio:
+            return
         server_settings = get_lm_studio_server_settings()
         client = LmStudioClient(server_settings['server_url'],
                                 server_settings['api_token'])
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            unloaded_instance_ids = client.unload_all_models()
-        except LmStudioError as error:
-            self.update_console_text_edit(
-                f'Could not unload the models in LM Studio: {error}')
-            if is_unreachable_error(error):
-                # LM Studio was most likely closed, which frees its memory.
-                self.lm_studio_was_used = False
-            return
-        finally:
-            QApplication.restoreOverrideCursor()
+        self.is_unloading_lm_studio = True
+        # Cleared now so that if LM Studio is used again while unloading, the
+        # flag it sets isn't overwritten when the unload finishes.
         self.lm_studio_was_used = False
+        self.unload_model_button.setEnabled(False)
+        self.update_console_text_edit('Unloading the models in LM Studio...')
+
+        def unload():
+            try:
+                result = client.unload_all_models()
+            except LmStudioError as error:
+                result = error
+            try:
+                self.lm_studio_unload_finished.emit(result)
+            except RuntimeError:
+                # The window was closed before LM Studio answered.
+                pass
+
+        # Not a daemon, so closing TagGUI Plus mid-unload still lets it finish.
+        self.lm_studio_unload_thread = threading.Thread(
+            target=unload, name='lm-studio-unload', daemon=False)
+        self.lm_studio_unload_thread.start()
+
+    @Slot(object)
+    def on_lm_studio_unload_finished(self, result):
+        self.is_unloading_lm_studio = False
+        self.unload_model_button.setEnabled(not self.is_captioning)
+        if isinstance(result, LmStudioError):
+            self.update_console_text_edit(
+                f'Could not unload the models in LM Studio: {result}')
+            # If LM Studio was most likely closed, that frees its memory, so
+            # only try again later if it could be reached.
+            if not is_unreachable_error(result):
+                self.lm_studio_was_used = True
+            return
+        unloaded_instance_ids = result
         if unloaded_instance_ids:
             self.update_console_text_edit(
                 f'Unloaded {", ".join(unloaded_instance_ids)} in LM Studio.')

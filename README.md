@@ -997,10 +997,20 @@ the caption. Nothing extra needs to be installed in TagGUI Plus.
   TagGUI Plus runs itself (Device, Load in 4-bit, Number of beams, etc.) are
   hidden. With **Use sampling** off, the temperature sent is 0, giving the
   most predictable captions.
-- For models that can "think" before answering, thinking is turned **off**, as
-  it would make every caption much slower.
-- Very large images are scaled down to 2048 pixels on their longest side
-  before being sent.
+- **Thinking:** for models that can "think" before answering, a **Thinking**
+  dropdown appears with the settings LM Studio allows for that model (for
+  example Off and On, or Off, Low, Medium and High). It starts at **Off**, as
+  thinking makes every caption much slower, and is remembered per model.
+  Thinking can make descriptions more careful and accurate. It counts towards
+  **Maximum tokens**, so raise that to at least 2000 (up to 16384) in the
+  advanced settings, or the model may run out of tokens before writing the
+  caption.
+- When captioning starts, the console shows the model's precision as reported
+  by LM Studio (for example `Q4_K_M, 4-bit`). Higher-precision versions (such
+  as Q8) describe images more accurately but need more memory; download and
+  choose them in LM Studio.
+- Images are sent at their full size as lossless PNGs (rotated to match their
+  orientation tag); the model scales them to the resolution it supports.
 - **Graphics card memory:** LM Studio and TagGUI Plus share your graphics
   card, so TagGUI Plus frees its own loaded model before captioning with LM
   Studio. If the option **Unload LM Studio's models when no longer needed** is
