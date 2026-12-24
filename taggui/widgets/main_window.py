@@ -2429,8 +2429,7 @@ class MainWindow(QMainWindow):
             return
         if proxy_index == self.image_list_selection_model.currentIndex():
             return
-        self.image_list_selection_model.setCurrentIndex(
-            proxy_index, QItemSelectionModel.SelectionFlag.NoUpdate)
+        self.image_list.list_view.move_current_within_selection(proxy_index)
 
     @staticmethod
     def _shorten_tag(tag: str, limit: int = 40) -> str:

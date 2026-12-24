@@ -1,5 +1,6 @@
-from PySide6.QtCore import (QElapsedTimer, QEvent, QItemSelection, QMargins,
-                            QModelIndex, QPoint, QRect, QSize, Qt, QTimer)
+from PySide6.QtCore import (QElapsedTimer, QEvent, QItemSelection,
+                            QItemSelectionModel, QMargins, QModelIndex,
+                            QPoint, QRect, QSize, Qt, QTimer)
 from PySide6.QtGui import QColor, QCursor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame,
                                QListView, QMainWindow, QStyle,
@@ -106,6 +107,15 @@ class _StripListView(RightClickKeepsCurrentMixin, QListView):
         menu = getattr(self._context_menu_view, 'context_menu', None)
         if menu is not None:
             menu.exec(event.globalPos())
+
+    def selectionCommand(self, index, event=None):
+        # Shares the Images pane's selection, so keep its Shift+click anchor
+        # too when that pane moves the current image within the selection.
+        keeping = getattr(self._context_menu_view,
+                          'is_keeping_selection_anchor', None)
+        if event is None and keeping is not None and keeping():
+            return QItemSelectionModel.SelectionFlag.Current
+        return super().selectionCommand(index, event)
 
 
 class FocusImageStrip(QFrame):
