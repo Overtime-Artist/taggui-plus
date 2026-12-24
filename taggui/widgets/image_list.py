@@ -904,7 +904,30 @@ class ImageListView(RightClickKeepsCurrentMixin, ElidedToolTipListView):
         finally:
             self._programmatic_current_change = False
 
+    def move_current_within_selection(self, index: QModelIndex):
+        """Make an already-selected image current without changing the
+        selection (grid cell click, plain arrow keys in a multi-selection).
+
+        Qt resets the Shift+click / Shift+Arrow anchor to the new current
+        image whenever the current changes with no modifier held, so a later
+        Shift+Arrow would start from the clicked image instead of where the
+        range began. Keep the anchor during this move.
+        """
+        self._keeping_selection_anchor = True
+        try:
+            self.selectionModel().setCurrentIndex(
+                index, QItemSelectionModel.SelectionFlag.NoUpdate)
+        finally:
+            self._keeping_selection_anchor = False
+
+    def is_keeping_selection_anchor(self) -> bool:
+        return getattr(self, '_keeping_selection_anchor', False)
+
     def selectionCommand(self, index, event=None):
+        # QAbstractItemView.currentChanged only resets the anchor when this
+        # lacks the Current flag (see move_current_within_selection).
+        if event is None and self.is_keeping_selection_anchor():
+            return QItemSelectionModel.SelectionFlag.Current
         if (event is None
                 and getattr(self, '_programmatic_current_change', False)
                 and self.selectionMode()
@@ -983,8 +1006,7 @@ class ImageListView(RightClickKeepsCurrentMixin, ElidedToolTipListView):
         if next_selected_row < 0 or next_selected_row >= len(selected_rows):
             return False
         next_proxy_index = selected_proxy_indices[next_selected_row]
-        self.selectionModel().setCurrentIndex(
-            next_proxy_index, QItemSelectionModel.SelectionFlag.NoUpdate)
+        self.move_current_within_selection(next_proxy_index)
         self.scrollTo(next_proxy_index,
                       QAbstractItemView.ScrollHint.EnsureVisible)
         return True
