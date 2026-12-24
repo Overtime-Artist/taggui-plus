@@ -1,5 +1,5 @@
-from PySide6.QtCore import (QElapsedTimer, QEvent, QMargins, QModelIndex,
-                            QPoint, QRect, QSize, Qt, QTimer)
+from PySide6.QtCore import (QElapsedTimer, QEvent, QItemSelection, QMargins,
+                            QModelIndex, QPoint, QRect, QSize, Qt, QTimer)
 from PySide6.QtGui import QColor, QCursor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame,
                                QListView, QMainWindow, QStyle,
@@ -120,7 +120,7 @@ class FocusImageStrip(QFrame):
         self._window = window
         self._image_list_view = image_list_view
         # Returns True while the preview shows the multi-image grid; the
-        # "show on image change" peek is skipped then.
+        # "show on image change" peek then only happens for added images.
         self._is_grid_shown = is_grid_shown
         self._enabled = False
         self.setObjectName('overlayBar')
@@ -155,8 +155,14 @@ class FocusImageStrip(QFrame):
         self._hide_timer.timeout.connect(self._hide_if_mouse_away)
         self._away_timer = QElapsedTimer()
         self._peek_timer = QElapsedTimer()
-        image_list_view.selectionModel().currentChanged.connect(
-            self._on_current_changed)
+        # Selection changes and the current-image change arrive as separate
+        # signals; they are gathered here and handled together once settled.
+        self._settle_pending = False
+        self._current_changed_pending = False
+        self._newly_selected: list[QItemSelection] = []
+        selection_model = image_list_view.selectionModel()
+        selection_model.currentChanged.connect(self._on_current_changed)
+        selection_model.selectionChanged.connect(self._on_selection_changed)
         window.installEventFilter(self)
         self.refresh_style()
         self.set_image_width(image_width)
@@ -218,15 +224,36 @@ class FocusImageStrip(QFrame):
                     'focus_mode_strip_show_on_image_change'],
                 type=bool):
             return
-        # currentChanged fires before selectionChanged, so the grid may not
-        # have been entered or left yet. Decide once the selection settles.
-        QTimer.singleShot(0, self._peek_at_current)
+        self._current_changed_pending = True
+        self._schedule_settle()
 
-    def _peek_at_current(self):
-        if (not self._enabled
-                or not self.list_view.currentIndex().isValid()
-                or (self._is_grid_shown is not None
-                    and self._is_grid_shown())):
+    def _on_selection_changed(self, selected: QItemSelection, _deselected):
+        if not self._enabled:
+            return
+        self._newly_selected.append(QItemSelection(selected))
+        self._schedule_settle()
+
+    def _schedule_settle(self):
+        # The grid is entered or left on selectionChanged, which can arrive
+        # after currentChanged, so decide once both have been handled.
+        if not self._settle_pending:
+            self._settle_pending = True
+            QTimer.singleShot(0, self._settle)
+
+    def _settle(self):
+        current_changed = self._current_changed_pending
+        newly_selected = self._newly_selected
+        self._settle_pending = False
+        self._current_changed_pending = False
+        self._newly_selected = []
+        current = self.list_view.currentIndex()
+        if not current_changed or not self._enabled or not current.isValid():
+            return
+        # In the grid, moving between images that are already in it doesn't
+        # peek; adding an image to it does.
+        if (self._is_grid_shown is not None and self._is_grid_shown()
+                and not any(selection.contains(current)
+                            for selection in newly_selected)):
             return
         self._peek_timer.start()
         if self.isVisible():
