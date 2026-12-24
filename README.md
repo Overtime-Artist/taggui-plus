@@ -999,8 +999,8 @@ the caption. Nothing extra needs to be installed in TagGUI Plus.
   most predictable captions.
 - For models that can "think" before answering, thinking is turned **off**, as
   it would make every caption much slower.
-- Very large images are scaled down to 2048 pixels on their longest side
-  before being sent.
+- Images are sent at their full size as lossless PNGs (rotated to match their
+  orientation tag); the model scales them to the resolution it supports.
 - **Graphics card memory:** LM Studio and TagGUI Plus share your graphics
   card, so TagGUI Plus frees its own loaded model before captioning with LM
   Studio. If the option **Unload LM Studio's models when no longer needed** is

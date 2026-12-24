@@ -21,8 +21,6 @@ import urllib.parse
 import urllib.request
 from datetime import datetime
 
-from PIL import Image as PilImage
-
 from auto_captioning.auto_captioning_model import (AutoCaptioningModel,
                                                    release_memory)
 from utils.enums import CaptionDestination
@@ -33,10 +31,6 @@ from utils.settings import DEFAULT_SETTINGS, get_settings
 # Model IDs in the Model dropdown that start with this prefix are run in LM
 # Studio. The rest of the ID is the model key reported by LM Studio.
 MODEL_ID_PREFIX = 'LM Studio: '
-# Images are scaled down so their longest side is at most this many pixels
-# before being sent. Vision models resize images to far fewer pixels anyway,
-# and this keeps requests for very large images small and fast.
-MAX_IMAGE_SIDE = 2048
 # Seconds to wait for the server to accept a connection or answer a short
 # request (listing or unloading models).
 SHORT_TIMEOUT = 10
@@ -372,17 +366,17 @@ class LmStudioModel(AutoCaptioningModel):
 
     def get_model_inputs(self, image_prompt: str, image: Image) -> dict:
         pil_image = self.load_image(image)
-        if max(pil_image.size) > MAX_IMAGE_SIDE:
-            pil_image.thumbnail((MAX_IMAGE_SIDE, MAX_IMAGE_SIDE),
-                                PilImage.Resampling.LANCZOS)
+        # Sent at full size as a PNG so no detail is lost before the model
+        # sees the image; the model scales it to its own pixel budget. A low
+        # compression level is still lossless but much faster to encode.
         buffer = io.BytesIO()
-        pil_image.save(buffer, format='JPEG', quality=95)
+        pil_image.save(buffer, format='PNG', compress_level=1)
         encoded_image = base64.b64encode(buffer.getvalue()).decode('ascii')
         text = image_prompt or self.get_default_prompt()
         if self.caption_start.strip():
             text = (f'{text}\n\nStart your answer with exactly: '
                     f'{self.caption_start.strip()}')
-        return {'image_data_url': f'data:image/jpeg;base64,{encoded_image}',
+        return {'image_data_url': f'data:image/png;base64,{encoded_image}',
                 'text': text}
 
     def get_payload(self, model_inputs: dict) -> dict:
