@@ -34,6 +34,51 @@ MODEL_ID_PREFIX = 'LM Studio: '
 # Seconds to wait for the server to accept a connection or answer a short
 # request (listing or unloading models).
 SHORT_TIMEOUT = 10
+# LM Studio's "thinking" settings, in the order shown in the Thinking dropdown.
+REASONING_OPTIONS = ('off', 'on', 'low', 'medium', 'high')
+# With thinking on, below this many "Maximum tokens" the model will often run
+# out of tokens before it starts writing the caption.
+MIN_TOKENS_FOR_THINKING = 2000
+
+
+def get_reasoning_options(model: dict) -> list[str]:
+    """The thinking settings LM Studio allows for a model from its model
+    list, in dropdown order (empty if thinking can't be changed)."""
+    reasoning = (model.get('capabilities') or {}).get('reasoning') or {}
+    allowed_options = reasoning.get('allowed_options') or []
+    return [option for option in REASONING_OPTIONS
+            if option in allowed_options]
+
+
+def get_reasoning_by_model() -> dict[str, str]:
+    """The Thinking setting chosen for each LM Studio model ID."""
+    raw_mapping = get_settings().value(
+        'lm_studio_reasoning_by_model',
+        defaultValue=DEFAULT_SETTINGS['lm_studio_reasoning_by_model'])
+    if not isinstance(raw_mapping, dict):
+        return {}
+    return {str(model_id).strip(): str(option)
+            for model_id, option in raw_mapping.items()
+            if str(option) in REASONING_OPTIONS}
+
+
+def set_reasoning_for_model(model_id: str, option: str):
+    reasoning_by_model = get_reasoning_by_model()
+    reasoning_by_model[model_id.strip()] = option
+    get_settings().setValue('lm_studio_reasoning_by_model',
+                            reasoning_by_model)
+
+
+def choose_reasoning_setting(chosen_option: str | None,
+                             allowed_options: list[str]) -> str | None:
+    """The thinking setting to send, or `None` to leave it to LM Studio.
+    Thinking is off unless the user turned it on, since it makes every
+    caption much slower."""
+    if chosen_option in allowed_options:
+        return chosen_option
+    if 'off' in allowed_options:
+        return 'off'
+    return None
 
 
 class LmStudioError(Exception):
@@ -136,9 +181,10 @@ class LmStudioClient:
         return self.request_json('GET', '/api/v1/models',
                                  timeout=timeout).get('models', [])
 
-    def list_vision_model_keys(self, timeout: float = SHORT_TIMEOUT
-                               ) -> list[str]:
-        keys = []
+    def list_vision_models(self, timeout: float = SHORT_TIMEOUT
+                           ) -> list[dict]:
+        """The image-capable language models, sorted by key."""
+        models = {}
         for model in self.list_models(timeout):
             if model.get('type', 'llm') != 'llm':
                 continue
@@ -147,8 +193,12 @@ class LmStudioClient:
                 continue
             key = model.get('key')
             if key:
-                keys.append(key)
-        return sorted(set(keys), key=str.lower)
+                models[key] = model
+        return [models[key] for key in sorted(models, key=str.lower)]
+
+    def list_vision_model_keys(self, timeout: float = SHORT_TIMEOUT
+                               ) -> list[str]:
+        return [model['key'] for model in self.list_vision_models(timeout)]
 
     def unload_all_models(self, timeout: float = SHORT_TIMEOUT) -> list[str]:
         """Unload every loaded language model and return the unloaded instance
@@ -286,6 +336,28 @@ def unload_lm_studio_models_before_local_model(thread_parent) -> None:
         print(f'Unloaded {", ".join(unloaded_instance_ids)} in LM Studio.')
 
 
+def print_model_precision(model: dict):
+    """Print the model's quantization (precision) as reported by LM Studio,
+    and any other downloaded versions of it."""
+    quantization = model.get('quantization') or {}
+    name = quantization.get('name')
+    bits = quantization.get('bits_per_weight')
+    if name or bits:
+        details = [part for part in (
+            name, f'{bits:g}-bit' if isinstance(bits, (int, float)) else None)
+            if part]
+        size_bytes = model.get('size_bytes')
+        if isinstance(size_bytes, (int, float)) and size_bytes > 0:
+            details.append(f'{size_bytes / 1024 ** 3:.1f} GB')
+        print(f'Model precision: {", ".join(details)}')
+    variants = model.get('variants') or []
+    other_variants = [variant for variant in variants
+                      if variant != model.get('selected_variant')]
+    if other_variants:
+        print(f'Other downloaded versions (choose one in LM Studio): '
+              f'{", ".join(other_variants)}')
+
+
 def strip_reasoning(text: str) -> str:
     # Some models write their reasoning inline instead of in a separate
     # reasoning block. Remove it, including an unfinished block when the token
@@ -305,6 +377,7 @@ class LmStudioModel(AutoCaptioningModel):
         self.client = LmStudioClient(server_settings['server_url'],
                                      server_settings['api_token'])
         self.reasoning_setting: str | None = None
+        self.chosen_reasoning = caption_settings.get('lm_studio_reasoning')
         self.ignore_system_prompt = caption_settings.get(
             'ignore_system_prompt', False)
 
@@ -348,11 +421,18 @@ class LmStudioModel(AutoCaptioningModel):
         if not capabilities.get('vision', False):
             print(f'Warning: LM Studio reports that {self.model_key} cannot '
                   f'read images.')
-        reasoning = capabilities.get('reasoning') or {}
-        if 'off' in (reasoning.get('allowed_options') or []):
-            # Captions don't benefit much from "thinking", which would make
-            # every caption many times slower.
-            self.reasoning_setting = 'off'
+        print_model_precision(model)
+        self.reasoning_setting = choose_reasoning_setting(
+            self.chosen_reasoning, get_reasoning_options(model))
+        if self.reasoning_setting and self.reasoning_setting != 'off':
+            print(f'Thinking: {self.reasoning_setting}')
+            max_tokens = self.generation_parameters['max_new_tokens']
+            if max_tokens < MIN_TOKENS_FOR_THINKING:
+                print(f'Warning: thinking counts towards "Maximum tokens" '
+                      f'({max_tokens}). Raise it to at least '
+                      f'{MIN_TOKENS_FOR_THINKING} in the advanced settings, '
+                      f'or the model may run out of tokens before writing '
+                      f'the caption.')
         self.thread_parent.lm_studio_was_used = True
 
     def get_captioning_message(self, are_multiple_images_selected: bool,
@@ -433,8 +513,8 @@ class LmStudioModel(AutoCaptioningModel):
             if stats.get('reasoning_output_tokens'):
                 print('Warning: the model used up the "Maximum tokens" limit '
                       'while thinking, so no caption was written. Raise '
-                      '"Maximum tokens" in the advanced settings or turn '
-                      'thinking off for this model in LM Studio.')
+                      '"Maximum tokens" in the advanced settings or set '
+                      '"Thinking" to Off.')
         caption_start = self.caption_start.strip()
         if caption_start and not generated_text.startswith(caption_start):
             caption = f'{caption_start} {generated_text}'.strip()

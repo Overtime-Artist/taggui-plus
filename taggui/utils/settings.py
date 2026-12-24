@@ -95,6 +95,9 @@ DEFAULT_SETTINGS = {
     'caption_destination': 'Tags',
     'caption_destination_by_model': {},
     'lm_studio_ignore_system_prompt': False,
+    # The Thinking setting chosen for each LM Studio model ID ('off', 'on',
+    # 'low', 'medium' or 'high').
+    'lm_studio_reasoning_by_model': {},
     'natural_language_position': 'Overwrite current text',
     'tag_library_tags': [],
     'tag_library_categories': [],

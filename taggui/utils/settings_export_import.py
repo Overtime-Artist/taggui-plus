@@ -134,6 +134,15 @@ def _validate_caption_destination_by_model(value):
     return cleaned
 
 
+def _validate_lm_studio_reasoning_by_model(value):
+    if not isinstance(value, dict):
+        return _INVALID
+    valid_options = {'off', 'on', 'low', 'medium', 'high'}
+    return {model_id: option for model_id, option in value.items()
+            if isinstance(model_id, str) and isinstance(option, str)
+            and option in valid_options}
+
+
 # Validators for each importable key in ``general_preferences``. Keys not
 # listed here are ignored on import so that unknown/arbitrary keys from a
 # tampered or future file cannot pollute QSettings. ``hidden_model_ids`` is
@@ -207,6 +216,7 @@ _AUTO_CAPTIONER_VALIDATORS = {
         _make_choice_validator(member.value for member in CaptionDestination),
     'caption_destination_by_model': _validate_caption_destination_by_model,
     'lm_studio_ignore_system_prompt': _validate_bool,
+    'lm_studio_reasoning_by_model': _validate_lm_studio_reasoning_by_model,
     'natural_language_position':
         _make_choice_validator(
             member.value for member in NaturalLanguagePosition),
@@ -221,7 +231,7 @@ _AUTO_CAPTIONER_VALIDATORS = {
     'bad_words': _validate_str,
     'forced_words': _validate_str,
     'min_new_tokens': _make_int_validator(minimum=1, maximum=999),
-    'max_new_tokens': _make_int_validator(minimum=1, maximum=999),
+    'max_new_tokens': _make_int_validator(minimum=1, maximum=16384),
     'num_beams': _make_int_validator(minimum=1, maximum=99),
     'length_penalty': _make_float_validator(minimum=-5, maximum=5),
     'do_sample': _validate_bool,
@@ -263,6 +273,8 @@ AUTO_CAPTIONER_DEFAULTS = {
         DEFAULT_SETTINGS['caption_destination_by_model'],
     'lm_studio_ignore_system_prompt':
         DEFAULT_SETTINGS['lm_studio_ignore_system_prompt'],
+    'lm_studio_reasoning_by_model':
+        DEFAULT_SETTINGS['lm_studio_reasoning_by_model'],
     'natural_language_position':
         DEFAULT_SETTINGS['natural_language_position'],
     'load_in_4_bit': True,
@@ -370,8 +382,7 @@ EXPORT_CATEGORIES = {
         'keys': [
             'prompt', 'caption_start', 'caption_position',
             'caption_destination', 'caption_destination_by_model',
-            'lm_studio_ignore_system_prompt',
-            'natural_language_position', 'load_in_4_bit',
+            'lm_studio_ignore_system_prompt', 'lm_studio_reasoning_by_model',
             'remove_tag_separators', 'wd_tagger_show_probabilities',
             'wd_tagger_min_probability', 'wd_tagger_max_tags',
             'wd_tagger_tags_to_exclude', 'bad_words', 'forced_words',
