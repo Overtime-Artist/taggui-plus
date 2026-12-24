@@ -7,7 +7,7 @@ from PySide6.QtCore import (QModelIndex, QPoint, QSize, Qt, QTimer, Signal,
                             Slot)
 from PySide6.QtGui import (QColor, QFontMetrics, QSyntaxHighlighter,
                            QTextCharFormat, QTextCursor)
-from PySide6.QtWidgets import (QApplication, QComboBox, QDockWidget,
+from PySide6.QtWidgets import (QComboBox, QDockWidget,
                                QFormLayout,
                                QFrame, QHBoxLayout, QLabel, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton,
@@ -791,6 +791,8 @@ class AutoCaptioner(QDockWidget):
     # progress, changes (used by the focus mode caption button).
     caption_button_state_changed = Signal()
     caption_generated = Signal(QModelIndex, str, list, str)
+    # The unloaded instance IDs, or the `LmStudioError` if unloading failed.
+    lm_studio_unload_finished = Signal(object)
 
     def __init__(self, image_list_model: ImageListModel,
                  image_list: ImageList,
@@ -814,6 +816,11 @@ class AutoCaptioner(QDockWidget):
         # Whether a model in LM Studio was used for captioning since its
         # models were last unloaded (see `lm_studio.py`).
         self.lm_studio_was_used = False
+        self.is_unloading_lm_studio = False
+        # The thread unloading LM Studio's models after "Unload model" was
+        # clicked, waited for before a built-in model loads.
+        self.lm_studio_unload_thread: threading.Thread | None = None
+        self.lm_studio_unload_finished.connect(self.on_lm_studio_unload_finished)
         self.current_caption_destination: str | None = None
         # Whether the last block of text in the console text edit should be
         # replaced with the next block of text that is outputted.
@@ -985,7 +992,8 @@ class AutoCaptioner(QDockWidget):
                        else 'Start Auto-Captioning')
         self.set_start_cancel_button_text(button_text)
         # Disable unloading while a model is actively being used.
-        self.unload_model_button.setEnabled(not is_captioning)
+        self.unload_model_button.setEnabled(
+            not is_captioning and not self.is_unloading_lm_studio)
 
     @Slot()
     def unload_model(self):
@@ -1016,22 +1024,50 @@ class AutoCaptioner(QDockWidget):
             self.unload_lm_studio_models()
 
     def unload_lm_studio_models(self):
+        """Unload LM Studio's models in a background thread. LM Studio only
+        answers once a model has been unloaded, which can take several
+        seconds for a large model, so waiting here would freeze the window."""
+        if self.is_unloading_lm_studio:
+            return
         server_settings = get_lm_studio_server_settings()
         client = LmStudioClient(server_settings['server_url'],
                                 server_settings['api_token'])
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            unloaded_instance_ids = client.unload_all_models()
-        except LmStudioError as error:
-            self.update_console_text_edit(
-                f'Could not unload the models in LM Studio: {error}')
-            if is_unreachable_error(error):
-                # LM Studio was most likely closed, which frees its memory.
-                self.lm_studio_was_used = False
-            return
-        finally:
-            QApplication.restoreOverrideCursor()
+        self.is_unloading_lm_studio = True
+        # Cleared now so that if LM Studio is used again while unloading, the
+        # flag it sets isn't overwritten when the unload finishes.
         self.lm_studio_was_used = False
+        self.unload_model_button.setEnabled(False)
+        self.update_console_text_edit('Unloading the models in LM Studio...')
+
+        def unload():
+            try:
+                result = client.unload_all_models()
+            except LmStudioError as error:
+                result = error
+            try:
+                self.lm_studio_unload_finished.emit(result)
+            except RuntimeError:
+                # The window was closed before LM Studio answered.
+                pass
+
+        # Not a daemon, so closing TagGUI Plus mid-unload still lets it finish.
+        self.lm_studio_unload_thread = threading.Thread(
+            target=unload, name='lm-studio-unload', daemon=False)
+        self.lm_studio_unload_thread.start()
+
+    @Slot(object)
+    def on_lm_studio_unload_finished(self, result):
+        self.is_unloading_lm_studio = False
+        self.unload_model_button.setEnabled(not self.is_captioning)
+        if isinstance(result, LmStudioError):
+            self.update_console_text_edit(
+                f'Could not unload the models in LM Studio: {result}')
+            # If LM Studio was most likely closed, that frees its memory, so
+            # only try again later if it could be reached.
+            if not is_unreachable_error(result):
+                self.lm_studio_was_used = True
+            return
+        unloaded_instance_ids = result
         if unloaded_instance_ids:
             self.update_console_text_edit(
                 f'Unloaded {", ".join(unloaded_instance_ids)} in LM Studio.')

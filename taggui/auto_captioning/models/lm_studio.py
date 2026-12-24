@@ -265,6 +265,11 @@ class LmStudioClient:
 def unload_lm_studio_models_before_local_model(thread_parent) -> None:
     """Free LM Studio's GPU memory before TagGUI Plus loads one of its own
     models, if TagGUI Plus used LM Studio earlier in this session."""
+    unload_thread = getattr(thread_parent, 'lm_studio_unload_thread', None)
+    if unload_thread is not None and unload_thread.is_alive():
+        # "Unload model" is still freeing LM Studio's memory.
+        print('Waiting for LM Studio to finish unloading its models...')
+        unload_thread.join()
     if not getattr(thread_parent, 'lm_studio_was_used', False):
         return
     server_settings = get_server_settings()
